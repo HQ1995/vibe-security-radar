@@ -20821,6 +20821,415 @@
     "sha": null,
     "contains_fix_ancestor": true
    }
+  },
+  {
+   "class_id": "alias-056dd12d05cac02d992a06b6",
+   "case_id": "GHSA-VQFF-R82H-9CRC",
+   "aliases": [
+    "CVE-2026-76894",
+    "alias-056dd12d05cac02d992a06b6"
+   ],
+   "repository": "ondata/ckan-mcp-server",
+   "mechanism": "The CKAN MCP server's table view rendered posted messages without checking their origin and later posted replies to any origin. Output was HTML-escaped, so the effect is display spoofing, not script execution. Published packages served the view only in 0.4.40 to 0.4.48; 0.4.49 stopped registering it, narrower than the advisory's range.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>",
+    "summary": "A Claude-assisted change added a table view whose message listener accepted data from any origin, so a page embedding it could spoof what the view showed and disturb its startup handshake.",
+    "candidate_url": "https://github.com/ondata/ckan-mcp-server/commit/2fe1e6956238e0c87998868df1ab2da3b5fbe318",
+    "fix_url": "https://github.com/ondata/ckan-mcp-server/commit/3b827af72b228d42aa7b0d7dac5347d16af3f4e5"
+   }
+  },
+  {
+   "class_id": "alias-07bef7f05efc632223f9be3b",
+   "case_id": "GHSA-F94X-6692-553Q",
+   "aliases": [
+    "CVE-2026-107391",
+    "alias-07bef7f05efc632223f9be3b"
+   ],
+   "repository": "Borewit/music-metadata",
+   "mechanism": "A sample entry of size zero advanced the parser's cursor by zero bytes, so the attacker-chosen entry count drove a long synchronous loop through every parse entry point. Only npm 11.15.0 shipped the code: 11.14.0 is clean despite the advisory's wider range, and 11.16.0 fixes it.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>",
+    "summary": "A Claude-assisted change to the MP4 sample-description parser let a zero-size entry stop the cursor from advancing, so a crafted file locks the Node.js event loop while memory grows.",
+    "candidate_url": "https://github.com/Borewit/music-metadata/commit/694b0df267706310b06b0300cfd13e0aff199469",
+    "fix_url": "https://github.com/Borewit/music-metadata/commit/90a7d52c69e921a0b019592d887acd97b1c8b8a5"
+   }
+  },
+  {
+   "class_id": "alias-177eae243ff27e08eef78158",
+   "case_id": "GHSA-PCC4-RVHR-2PR8",
+   "aliases": [
+    "alias-177eae243ff27e08eef78158"
+   ],
+   "repository": "Graphify-Labs/graphify",
+   "mechanism": "Graphify preprocessed capital-F Fortran files with cpp, which honours absolute and parent-directory includes even with standard paths disabled. The 0.9.70 fix filters only some forms: line-spliced, digraph, include_next, import and comment- or CR-prefixed directives still leak in 0.9.70 and the latest release, so the issue is not fully fixed.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>",
+    "summary": "A Claude-assisted change ran the C preprocessor over Fortran files in indexed trees, and preprocessor includes pulled other files from the host into the generated graph.",
+    "candidate_url": "https://github.com/Graphify-Labs/graphify/commit/b6ffdbb8dd8eeec73f02d939f43e3320db06b461",
+    "fix_url": "https://github.com/Graphify-Labs/graphify/commit/e1d9deed6a437f2c85458ef3c42519159f322b7b"
+   }
+  },
+  {
+   "class_id": "alias-3b51ac87bcaebf5a83f0fcfa",
+   "case_id": "GHSA-5GJ4-9GM7-2FX2",
+   "aliases": [
+    "alias-3b51ac87bcaebf5a83f0fcfa"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "Coraza joined JSON keys with unescaped dots into case-insensitive collections, so a dotted or case-variant property overwrote a nested value before rules saw it. Versions 3.0.0 to 3.7.x lose both shapes through human-written code; the AI-co-authored 3.8.0 fix still lost case variants. 3.8.1 keeps every value.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>",
+    "summary": "Coraza's JSON flattening let colliding keys hide a nested value from WAF rules; a Claude-assisted 3.8.0 fix closed dotted-name collisions but left case-variant collisions open until 3.8.1.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/5f577a548aeb9ca836122df4258f93ef6cfab38a",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/52af139cab5ad10c5cb0152a161063b523907bdf"
+   }
+  },
+  {
+   "class_id": "alias-43705382f1add1ac8df1e659",
+   "case_id": "GHSA-P458-7748-MCP3",
+   "aliases": [
+    "CVE-2026-112948",
+    "alias-43705382f1add1ac8df1e659"
+   ],
+   "repository": "vitest-dev/vitest",
+   "mechanism": "Vite drops its default server.fs.deny entries once any list is set. Vitest 5's AI-co-authored changes set a list holding only its token file, so reachable clients could read .env, keys, .npmrc and .git while a server listened. Affected 5.0.0-beta.6 to 5.0.4, and vite-plus before 1.3.0 through its pin; 5.0.5 fixes it.",
+   "code_evidence": {
+    "ai_marker": "Co-authored-by: Codex <noreply@openai.com>",
+    "summary": "Codex- and OpenCode-assisted changes in Vitest 5 replaced Vite's default file deny list with a token-only list, so a running UI, API or Browser Mode server could serve .env files, keys and .git contents.",
+    "candidate_url": "https://github.com/vitest-dev/vitest/commit/7369e353a69db073db1ad0a5ab63b257aee02548",
+    "fix_url": "https://github.com/vitest-dev/vitest/commit/28dc1edfb6ba5a181fe208576989063795aeadb3"
+   }
+  },
+  {
+   "class_id": "alias-49faa130f5ff55b661521563",
+   "case_id": "GHSA-FQ6X-PVR9-888R",
+   "aliases": [
+    "CVE-2026-96234",
+    "alias-49faa130f5ff55b661521563"
+   ],
+   "repository": "dotnet/wpf",
+   "mechanism": "Before the mitigation, WPF attached default credentials to every outgoing request. The Copilot-co-authored zone policy fast-pathed private addresses and cached that answer for the life of the process, so a host that later resolved elsewhere still received credentials. Fixed in 8.0.32, 9.0.21, 10.0.13 and 11.0.0-rc.2.",
+   "code_evidence": {
+    "ai_marker": "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>",
+    "summary": "WPF sent default Windows credentials to any host; a Copilot-co-authored mitigation limited them to trusted zones but cached its private-address DNS answer, so DNS rebinding could still capture NTLM or Kerberos credentials.",
+    "candidate_url": "https://github.com/dotnet/wpf/commit/366d4ee459140dcbe5c0f148206b6d331ec9e8ab",
+    "fix_url": "https://github.com/dotnet/wpf/commit/65d15adece1df9a73e3d1abc11f8bbf99e9fc7a9"
+   }
+  },
+  {
+   "class_id": "alias-4b6dc5fa9053acb143821c83",
+   "case_id": "GHSA-RJ39-CV6W-8WV7",
+   "aliases": [
+    "CVE-2026-100352",
+    "alias-4b6dc5fa9053acb143821c83"
+   ],
+   "repository": "getkin/kin-openapi",
+   "mechanism": "A contributor's earlier code added a JSON Schema 2020-12 path that skipped kin-openapi's NaN/Inf guard. The AI-co-authored change enabled it by default for OpenAPI 3.1 documents, so YAML .nan or .inf values reached jsonschema v6.0.2 and panicked. Affected 0.136.0 to 0.147.0; 0.148.0 updates jsonschema.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>",
+    "summary": "A Claude-co-authored change turned on JSON Schema 2020-12 validation by default for OpenAPI 3.1 requests, routing them through a human-written path that skipped the NaN/Inf guard and crashed.",
+    "candidate_url": "https://github.com/getkin/kin-openapi/commit/1e54f1a7154bca19e12ce3b7eb2dc8b5e6f175a0",
+    "fix_url": "https://github.com/getkin/kin-openapi/commit/4487f198ab8be0c37d6ca72c54f5dca4dc25270e"
+   }
+  },
+  {
+   "class_id": "alias-4e3e5e2ad8e278b75d4b0f99",
+   "case_id": "GHSA-GFJP-2P8F-94QV",
+   "aliases": [
+    "CVE-2026-105679",
+    "alias-4e3e5e2ad8e278b75d4b0f99"
+   ],
+   "repository": "TryGhost/Ghost",
+   "mechanism": "Ghost served uploaded files with a type taken from their extension. The Cursor-assisted 6.22.1 hardening set a safe type that the default local storage adapter discarded, so any staff user could host script on the site origin. Local storage behaved this way since 4.32.1 through human-written code; 6.64.0 fixes it.",
+   "code_evidence": {
+    "ai_marker": "Made-with: Cursor",
+    "summary": "A Cursor-assisted change restricted the content type of uploaded files only on S3 and GCS storage, so on default local storage staff uploads were still served as HTML or script.",
+    "candidate_url": "https://github.com/TryGhost/Ghost/commit/374ebeba812a2508be53a14b1b52925fd8b32dc0",
+    "fix_url": "https://github.com/TryGhost/Ghost/commit/58669d5c8b898f8b69c1287c2779b29ecc7eb918"
+   }
+  },
+  {
+   "class_id": "alias-5ea5e24ca9ae462dbfa88db4",
+   "case_id": "GHSA-6GCQ-WC29-5XF2",
+   "aliases": [
+    "CVE-2026-107826",
+    "alias-5ea5e24ca9ae462dbfa88db4"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "Coraza's recursive JSON validator relies on a depth limit. The 3.8.0 argument and byte limits, written in Claude-co-authored commits, returned before that check, so the validator overflowed the stack on an unwalked deep tail. 3.4.0 to 3.7.x crash through an older human-written route; 3.8.1 adds a depth pre-scan.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>",
+    "summary": "A human fix had stopped deeply nested JSON from crashing Coraza; Claude-co-authored 3.8.0 hardening added early returns that skipped the depth check, so one request could crash the process again.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/146c2f79f39ad16f13787e7d67ad400f8d8cb9a3",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/814e1898e083d2ff2ceb644382d0da17e930f93f"
+   }
+  },
+  {
+   "class_id": "alias-6e3c829969034e7493f304ad",
+   "case_id": "GHSA-6PRH-2H8M-C8CW",
+   "aliases": [
+    "CVE-2026-111769",
+    "alias-6e3c829969034e7493f304ad"
+   ],
+   "repository": "modelcontextprotocol/typescript-sdk",
+   "mechanism": "The SDK's HTTP transports and OAuth calls used plain fetch, which follows cross-origin redirects with custom headers and, on 307 or 308, the body with refresh tokens and client secrets. That is human-written code in every version; the AI-written 1.23.0 change added transport headers to OAuth requests. Fixed in sdk 1.32.0 and client 2.3.0.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude <noreply@anthropic.com>",
+    "summary": "The MCP TypeScript SDK followed redirects to any origin; a Claude Code change also attached transport custom headers to OAuth requests, so a redirecting authorization server could leak API keys.",
+    "candidate_url": "https://github.com/modelcontextprotocol/typescript-sdk/commit/7d907b16ead3a90c3394e7c2bd681e63bc3b0a38",
+    "fix_url": "https://github.com/modelcontextprotocol/typescript-sdk/commit/433eb413dc305ebeb93b8ebcde0095a8fc0d5fa0"
+   }
+  },
+  {
+   "class_id": "alias-72cc6a0ba38e11019c28adeb",
+   "case_id": "GHSA-54MM-6729-R5WP",
+   "aliases": [
+    "CVE-2026-85990",
+    "alias-72cc6a0ba38e11019c28adeb"
+   ],
+   "repository": "Leantime/leantime",
+   "mechanism": "JSON-RPC calls any @api service method and skips checks when no permission attribute is set. Human-written code exposed createAPIKey this way from 2.3.7; the AI-co-authored 3.9.0 refactor added createApiKeyWithProjects, which takes a caller-chosen role. The plugin methods share the gap. Fixed in 3.9.6, earlier than the advisory's bound.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>",
+    "summary": "Leantime's JSON-RPC exposed API-key creation without authorization; a Claude-co-authored refactor added the createApiKeyWithProjects method the advisory names, letting any logged-in user mint an admin key.",
+    "candidate_url": "https://github.com/Leantime/leantime/commit/af8471f94055fe393c3d2d57bc039b5cbb679cbb",
+    "fix_url": "https://github.com/Leantime/leantime/commit/1be16bfb33f6c771d360f249784d16d0af202c88"
+   }
+  },
+  {
+   "class_id": "alias-77fc4b4a1bdc0af64c8ba42e",
+   "case_id": "GHSA-R57G-MC79-8HJ2",
+   "aliases": [
+    "CVE-2026-113731",
+    "alias-77fc4b4a1bdc0af64c8ba42e"
+   ],
+   "repository": "djust-org/djust",
+   "mechanism": "djust's find_handlers_for_template tool accepted absolute paths and opened them without checking they stayed in the project, so a same-user MCP client could learn which files exist and read some dj- attribute values. Affected PyPI 0.9.0 to 1.0.9, 1.1.0 to 1.1.6 and 1.2.0 to 1.2.3; fixed in 1.0.10, 1.1.7, 1.2.4 and 1.3.0rc8.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>",
+    "summary": "A Claude Code change added a local MCP tool that opened any absolute path, so a local client could probe which files exist and read handler names from them.",
+    "candidate_url": "https://github.com/djust-org/djust/commit/51e2ede8826febe864d6c519375a9700eede0936",
+    "fix_url": "https://github.com/djust-org/djust/commit/636a29b6a7207897a2dd78d8f4025e1fd62fb59e"
+   }
+  },
+  {
+   "class_id": "alias-81e65f485c49e244ed792ae5",
+   "case_id": "GHSA-P6WJ-QRR4-PGH5",
+   "aliases": [
+    "CVE-2026-97394",
+    "alias-81e65f485c49e244ed792ae5"
+   ],
+   "repository": "getkin/kin-openapi",
+   "mechanism": "kin-openapi's urlencoded, multipart and array decoders, written in 2019, assume every array schema has items. The AI-co-authored 0.136.0 changes accepted OpenAPI 3.1 arrays without items and enabled that mode by default, so a request to such an operation panics. 0.135.0 rejects the document; 0.143.0 fixes these decoders.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>",
+    "summary": "Claude-co-authored changes stopped requiring items on OpenAPI 3.1 arrays and made that the default, so requests reached human-written decoders that crash when the items schema is missing.",
+    "candidate_url": "https://github.com/getkin/kin-openapi/commit/4cefcc72a2ee324ee30b866309584ee4724e7c7b",
+    "fix_url": "https://github.com/getkin/kin-openapi/commit/30e292371a89ca6d1f91a9553e0aa518b49f838d"
+   }
+  },
+  {
+   "class_id": "alias-89d32316ea2eba5e90e4ea03",
+   "case_id": "GHSA-PJR3-86V4-5P7W",
+   "aliases": [
+    "alias-89d32316ea2eba5e90e4ea03"
+   ],
+   "repository": "go-vikunja/vikunja",
+   "mechanism": "In 2.6.0 permission checks moved to a memo that took the highest grant along the project tree, so an ancestor admin grant beat an owner's lower grant on a child project. The commits came through tink-bot, whose contributions the project says are mostly LLM-assisted. 2.7.0 lets nearer grants lower inherited read and write but keeps inherited admin by design.",
+   "code_evidence": {
+    "ai_marker": "Commit: Tink <tink-bot@kolaente.de>",
+    "summary": "A change committed through Vikunja's LLM-assisted bot let an inherited admin grant override a lower permission on a child project, so restricted users kept admin access in 2.6.0.",
+    "candidate_url": "https://github.com/go-vikunja/vikunja/commit/b2e8cc99171c05a84eb3581d4e927613c7d75c3c",
+    "fix_url": "https://github.com/go-vikunja/vikunja/commit/890ca5979d0c770bb5d158362797879c115961af"
+   }
+  },
+  {
+   "class_id": "alias-8a1197d714299ac5bed2b39b",
+   "case_id": "GHSA-G4QM-M288-5CP9",
+   "aliases": [
+    "alias-8a1197d714299ac5bed2b39b"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "Since 3.1.0 human-written code dropped cookies with an empty name, such as =payload. The AI-co-authored 3.8.0 fix trimmed control bytes, which turned names made only of control bytes into empty names that were dropped too, while a backend that parses cookies differently still sees the value. 3.8.1 fixes it.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>",
+    "summary": "Coraza mis-split cookies with control bytes; a Claude-co-authored 3.8.0 fix trimmed them but dropped cookies whose name was only control bytes, letting a client hide a cookie value from rules.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/0b940e197ad9983fb3aa36e84f1f81ff985461af",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/9f8521398d1ff023b958fad0b944cac265763866"
+   }
+  },
+  {
+   "class_id": "alias-9587e360f67e4afaeff8c775",
+   "case_id": "GHSA-6R3Q-MJV7-XR8M",
+   "aliases": [
+    "CVE-2026-41510",
+    "alias-9587e360f67e4afaeff8c775"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "From 3.0.1, human-written code discarded request arguments over SecArgumentsLimit without flagging them, so a padded request hid a payload from ARGS rules. The 3.8.0 remediation, whose commits all carry Claude co-author trailers, still let JSON array-length entries exceed the budget. 3.8.1 closes both.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>",
+    "summary": "Coraza silently dropped arguments beyond its limit so rules never saw them; Claude-co-authored 3.8.0 fixes still let JSON array entries exceed the byte budget until 3.8.1.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/146c2f79f39ad16f13787e7d67ad400f8d8cb9a3",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/b98359bb7e7606c95100dcc7ad490d2d624e6dea"
+   }
+  },
+  {
+   "class_id": "alias-9b1f304212f60db6c6da6249",
+   "case_id": "GHSA-C42Q-QVC3-J6VG",
+   "aliases": [
+    "CVE-2026-108260",
+    "alias-9b1f304212f60db6c6da6249"
+   ],
+   "repository": "tinacms/tinacms",
+   "mechanism": "The tina-markdown component copied node URLs into link and image attributes without checking the scheme. The AI-co-authored hardening sent raw HTML through DOMPurify and left the URL sinks as authored, so a javascript: link runs on click. TinaCMS's content API strips such URLs, so content must bypass it. Fixed in 0.2.1.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>",
+    "summary": "TinaCMS's markdown web component set link and image URLs without a scheme check; a Claude-co-authored XSS hardening sanitized raw HTML but deliberately left those URL sinks, which shipped in 0.2.0.",
+    "candidate_url": "https://github.com/tinacms/tinacms/commit/4e6718357a600e6e4ae5f444c3e6af57e75f6e84",
+    "fix_url": "https://github.com/tinacms/tinacms/commit/5295e077f0d279c35686a0e481a15e33a4877e3b"
+   }
+  },
+  {
+   "class_id": "alias-9dbe36cc8f7ba3f32ff54da1",
+   "case_id": "GHSA-3WR7-993Q-JRFF",
+   "aliases": [
+    "alias-9dbe36cc8f7ba3f32ff54da1"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "Go's MIME parser ignores filename* in charsets other than UTF-8 and ASCII, so FILES rules saw a decoy name; code before 3.8.0 trusted it. The 3.8.0 remediation added RFC 2231 continuation checks in Claude-co-authored commits but skipped them when a plain filename* was also present, which some backends resolve. 3.8.1 flags it.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>",
+    "summary": "Coraza read a decoy multipart filename when filename* used an uncommon charset; Claude-co-authored 3.8.0 fixes checked continuations only when no plain filename* was present.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/5427c501b2fea6ae1305903efef01b3049224a58",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/b2a9264437116bdd98a86fe345b2aec1152d3d7c"
+   }
+  },
+  {
+   "class_id": "alias-aefa5b238009a413653a370d",
+   "case_id": "GHSA-G7FW-3GJP-G5HF",
+   "aliases": [
+    "alias-aefa5b238009a413653a370d"
+   ],
+   "repository": "openclaw/openclaw",
+   "mechanism": "The Matrix, Feishu and Google Chat read actions, written by humans, passed a caller-supplied target to the provider without checking the configured allowlist. The AI-written Teams read action, added in 2026.3.28, did the same, so a lower-trust sender or steered agent could read excluded conversations. Fixed in 2026.8.1.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>",
+    "summary": "OpenClaw's chat plugins read messages from any conversation a caller named, ignoring the allowlist; a Claude Code change added the Teams read action with the same unchecked pattern.",
+    "candidate_url": "https://github.com/openclaw/openclaw/commit/5d55bf315dba67851e269177721a4e3790fb49b3",
+    "fix_url": "https://github.com/openclaw/openclaw/commit/fbd330b7aa4a26726fa8468f0db2a23ada3843bd"
+   }
+  },
+  {
+   "class_id": "alias-b299ef08d613f96c76963068",
+   "case_id": "GHSA-X3Q2-H9HX-4R4J",
+   "aliases": [
+    "CVE-2026-105744",
+    "alias-b299ef08d613f96c76963068"
+   ],
+   "repository": "docling-project/docling",
+   "mechanism": "With the tectonic TikZ engine, 2.94.0 to 2.131 compile document TeX that can reach local files. In the fix, an AI-co-authored commit narrowed an allow-list to a deny-list that misses verbatiminput and lstinputlisting; a test run of 2.132.0 read a local file through both. No later fix exists.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "summary": "Docling's opt-in Tectonic engine compiled untrusted TikZ with file access; a Claude-co-authored change in the fix narrowed its safety check, and 2.132.0 can still read local files.",
+    "candidate_url": "https://github.com/docling-project/docling/commit/0a544e1857fcdf9f5748dd735ee865f042e42759",
+    "fix_url": "https://github.com/docling-project/docling/commit/38b6fa0a465d46fdacbbec333f50fa19c4f6b342"
+   }
+  },
+  {
+   "class_id": "alias-c1a7d79baf53f1d4a96b7179",
+   "case_id": "GHSA-JG6Q-3QFH-R9F8",
+   "aliases": [
+    "CVE-2026-104891",
+    "alias-c1a7d79baf53f1d4a96b7179"
+   ],
+   "repository": "douglasborthwick-crypto/mppx-condition-gate",
+   "mechanism": "The gate read credential.source, which the client controls, and returned a success receipt without calling the wrapped verifier, so an unauthenticated client could name any wallet that met the token condition. Affected mppx-token-gate 1.0.0 to 1.0.3 and mppx-condition-gate 2.0.0 to 2.0.3; fixed in 1.0.4 and 3.0.0.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>",
+    "summary": "The Claude-assisted first release of this payment gate trusted a client-supplied credential source and granted access without verifying it, so anyone naming a qualifying wallet got paid content.",
+    "candidate_url": "https://github.com/douglasborthwick-crypto/mppx-condition-gate/commit/c7a87cb04e2b52598165f203f7959e8b6beb51b0",
+    "fix_url": "https://github.com/douglasborthwick-crypto/mppx-condition-gate/commit/ec43a2fcd443a0fa102b6d4203abed2b785bd954"
+   }
+  },
+  {
+   "class_id": "alias-c8dfdd9b2008dae5cdc208b4",
+   "case_id": "GHSA-FWXR-J5W2-587M",
+   "aliases": [
+    "CVE-2026-106120",
+    "alias-c8dfdd9b2008dae5cdc208b4"
+   ],
+   "repository": "harttle/liquidjs",
+   "mechanism": "From 9.34.0 to 10.27.1, human-written code applied ownPropertyOnly only to direct property reads, so filters and loops exposed polluted Array.prototype entries. The AI-co-authored 10.27.2 fix closed indexing and first/last only; a test run shows the other routes still leak in 10.27.2 to 10.30.0 and 11.0.0-alpha.1, with no fix yet.",
+   "code_evidence": {
+    "ai_marker": "Co-authored-by: Cursor <cursoragent@cursor.com>",
+    "summary": "LiquidJS's ownPropertyOnly let array filters read inherited values; a Cursor-assisted 10.27.2 fix closed only some routes, and join, reverse, slice, compact and loops still leak.",
+    "candidate_url": "https://github.com/harttle/liquidjs/commit/7403bc2c873e1ab394e848a8dafb3323549d454d",
+    "fix_url": "https://github.com/harttle/liquidjs/commit/552819a84b80c62306fe61072628a756272dc749"
+   }
+  },
+  {
+   "class_id": "alias-dcccfb73e6aef5a4e6467946",
+   "case_id": "GHSA-QW47-MCM5-934W",
+   "aliases": [
+    "CVE-2026-111764",
+    "alias-dcccfb73e6aef5a4e6467946"
+   ],
+   "repository": "a2aproject/a2a-java",
+   "mechanism": "Task reads and listings had no owner check in human-written code. The AI-co-authored authorization interface, shipped in 1.1.0.Final, applied only when an application supplied a provider, so default wiring still let any caller read another caller's task status, history and artifacts. 1.3.0.Final fixes it; older lines have no patch.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>",
+    "summary": "A2A Java let any caller read other callers' tasks; a Claude-co-authored change added task authorization only as an opt-in, so the default setup stayed open until 1.3.0.Final.",
+    "candidate_url": "https://github.com/a2aproject/a2a-java/commit/43b700a621c80e960ece4c06cbdd02756d1cefeb",
+    "fix_url": "https://github.com/a2aproject/a2a-java/commit/efb4e985e99390c4fc1f78c0a187a4254c0a2553"
+   }
+  },
+  {
+   "class_id": "alias-ef1bc714636bf3e026eefa99",
+   "case_id": "GHSA-W253-M66G-RX24",
+   "aliases": [
+    "alias-ef1bc714636bf3e026eefa99"
+   ],
+   "repository": "corazawaf/coraza",
+   "mechanism": "Since 2021 human-written code picked the body processor from the exact Content-Type, so a parameter, duplicate header or leading whitespace skipped parsing without error and hid fields from rules. The AI-co-authored 3.8.0 fix covered parameters only. Source shows 3.0.0 to 3.8.0 affected, wider than the advisory; 3.8.1 fixes it.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>",
+    "summary": "Coraza skipped body parsing for unusual Content-Type values; a Claude-co-authored 3.8.0 fix handled parameters but not duplicate headers or leading whitespace, which hid form fields until 3.8.1.",
+    "candidate_url": "https://github.com/corazawaf/coraza/commit/a55950ffa161f33a29e14f87d926d7df3b85cc74",
+    "fix_url": "https://github.com/corazawaf/coraza/commit/3b6241ef895b089c66a59e51068a81cf40986e4d"
+   }
+  },
+  {
+   "class_id": "alias-f4ab93f6fa9246ac9b699208",
+   "case_id": "GHSA-VRCC-3CH7-HPPW",
+   "aliases": [
+    "CVE-2026-100353",
+    "alias-f4ab93f6fa9246ac9b699208"
+   ],
+   "repository": "getkin/kin-openapi",
+   "mechanism": "The same AI-co-authored 0.136.0 changes behind GHSA-P6WJ-QRR4-PGH5 also let arrays without items reach kin-openapi's query, deepObject and urlencoded decoders, which assume an items schema. Test runs show 0.135.0 rejects the document, 0.136.0 and 0.148.0 panic, and 0.149.0 is fixed.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>",
+    "summary": "Claude-co-authored changes let OpenAPI 3.1 arrays without items pass validation, so query, deepObject and urlencoded requests reached human-written decoders that crash, until 0.149.0.",
+    "candidate_url": "https://github.com/getkin/kin-openapi/commit/4cefcc72a2ee324ee30b866309584ee4724e7c7b",
+    "fix_url": "https://github.com/getkin/kin-openapi/commit/9814d1f2b212f3508bf52296aa9e248b2122a5a9"
+   }
+  },
+  {
+   "class_id": "alias-ff27b8da3d1bb39f05f80a8a",
+   "case_id": "GHSA-J3HG-9RP3-5HW9",
+   "aliases": [
+    "CVE-2026-107805",
+    "alias-ff27b8da3d1bb39f05f80a8a"
+   ],
+   "repository": "0xJacky/nginx-ui",
+   "mechanism": "nginx-ui 2.5.0 to 2.5.10 handled HMAC-signed node requests by first writing the whole body to a temporary file, with no size limit and an fsync, before verifying the signature. Every install has a node secret, so any network client could exhaust disk and workers. An earlier human-written path did this only after ID checks. Fixed in 2.6.0.",
+   "code_evidence": {
+    "ai_marker": "Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>",
+    "summary": "A Claude-co-authored change to node authentication stored each request body on disk before checking its signature, so unauthenticated clients could fill temporary storage.",
+    "candidate_url": "https://github.com/0xJacky/nginx-ui/commit/9794228148631fcd90095207c1f929b163e7217d",
+    "fix_url": "https://github.com/0xJacky/nginx-ui/commit/8c9b9a1aff218ee6c980d047b750e49da3c46796"
+   }
   }
  ]
 }

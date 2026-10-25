@@ -110,14 +110,18 @@ describe("canonical research data", () => {
       ),
     ).toBe(true);
 
-    const september = snapshot.cases.filter((item) =>
-      item.published_at?.startsWith("2026-09"),
+    const latest = snapshot.cases
+      .map((item) => item.published_at?.slice(0, 7) ?? "")
+      .sort()
+      .at(-1)!;
+    const inLatest = snapshot.cases.filter((item) =>
+      item.published_at?.startsWith(latest),
     ).length;
     const extended = buildResearchTimeline([
       ...snapshot.cases,
-      { published_at: "2026-09-03" },
+      { published_at: `${latest}-03` },
     ]);
-    expect(extended.at(-1)).toEqual({ month: "2026-09", count: september + 1 });
+    expect(extended.at(-1)).toEqual({ month: latest, count: inLatest + 1 });
   });
 
   it("keeps listing, detail, and evidence on one identity and class", () => {
