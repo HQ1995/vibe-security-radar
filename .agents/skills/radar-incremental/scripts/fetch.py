@@ -91,9 +91,11 @@ def nvd_slices(window):
 
 def stream_url(name, window, start_index=0):
     if name.startswith("ghsa-"):
+        # GitHub accepts whole seconds. Classification retains the exact frozen bounds.
+        start, end = timestamp(window["start"]), timestamp(window["end"])
         params = {
             "type": "unreviewed" if "unreviewed" in name else "reviewed",
-            "modified": window["start"] + ".." + window["end"],
+            "modified": start.strftime("%Y-%m-%dT%H:%M:%SZ") + ".." + end.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sort": "updated", "direction": "asc", "per_page": "100",
         }
         if name.endswith("-withdrawn"):

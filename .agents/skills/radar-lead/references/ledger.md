@@ -55,7 +55,8 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
   repair objects in `free5gc/pcf` while its introducer resolves only in `free5gc/free5gc`.
 - `finalize` lands research: `expected_revision`, supporting `assessment_ids` and a
   terminal `causal_research`. `apply` lands maintenance (identity repairs, migrations) with
-  an actor and description; it checks revisions, attaches assessments when given, and both
+  an actor and description. New terminal verdicts and changes to accepted research require
+  `finalize`. Maintenance checks revisions, attaches assessments when given, and both
   paths run the envelope gate. Assessments and row versions are append-only.
 
 ## Published cases
@@ -91,7 +92,7 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
   display overrides. `publication_status` is `confirmed`, `qualified` or
   `provisional`; incomplete evidence cannot be confirmed and `confirmed` requires
   empty `publication_issues`.
-- Read counts from `snapshot`: ledger total = reviewed + in progress + not started;
+- Read counts from `snapshot`: the ledger counts exclude folded duplicates. The total is terminal outcomes + in progress + not started;
   case count = confirmed + qualified + provisional.
 
 Checks: [audit records](../../../../scripts/audit_record_gates.py),

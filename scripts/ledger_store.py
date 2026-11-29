@@ -274,6 +274,13 @@ def _marker_path(path: Path) -> Path:
     return path.with_name(EXPORT_MARKER_NAME)
 
 
+def _write_marker(path: Path, cursor: str) -> None:
+    # Archived worktrees can hard-link the previous marker.
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    temporary.write_text(json.dumps({"updated_at": cursor}, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
 def _max_updated_at() -> str:
     with connect() as conn:
         latest = conn.execute("SELECT max(updated_at) FROM ledger_rows").fetchone()[0]
@@ -311,15 +318,7 @@ def export_jsonl_incremental(path: Path, *, force: bool = False) -> bool:
                 local[class_id] = (raw + chr(10), json.loads(raw))
             _write_jsonl_map(path, local)
             max_updated = max(row[3] for row in changed)
-            marker_path.write_text(
-                json.dumps(
-                    {"updated_at": max_updated.isoformat()},
-                    indent=2,
-                    sort_keys=True,
-                )
-                + chr(10),
-                encoding="utf-8",
-            )
+            _write_marker(marker_path, max_updated.isoformat())
             print(
                 f"exported {len(changed)} incremental rows to {path} "
                 f"sha256={sha256(path.read_bytes())}"
@@ -327,24 +326,17 @@ def export_jsonl_incremental(path: Path, *, force: bool = False) -> bool:
             return True
         if path.exists() and sha256(path.read_bytes()) == snapshot_sha256():
             return False
+    cursor = _max_updated_at()
     digest = snapshot_sha256()
     if not force and path.exists() and sha256(path.read_bytes()) == digest:
-        marker_path.write_text(
-            json.dumps({"updated_at": _max_updated_at()}, indent=2, sort_keys=True)
-            + chr(10),
-            encoding="utf-8",
-        )
+        _write_marker(marker_path, cursor)
         print(
             f"export primed: {path} already matches snapshot sha256={digest[:16]} "
             "; wrote marker, no transfer"
         )
         return False
     export_jsonl(path, force=True)
-    marker_path.write_text(
-        json.dumps({"updated_at": _max_updated_at()}, indent=2, sort_keys=True)
-        + chr(10),
-        encoding="utf-8",
-    )
+    _write_marker(marker_path, cursor)
     return True
 
 
@@ -368,11 +360,15 @@ def get_row(class_id: str) -> None:
     )
 
 
-def validate_update(old: dict, new: dict) -> None:
+def validate_update(old: dict, new: dict, *, maintenance: bool = False) -> None:
     if new.get("class_id") != old.get("class_id"):
         raise ValueError("class_id cannot change")
     if new.get("status") not in ALL_STATUSES:
         raise ValueError(f"invalid status: {new.get('status')}")
+    if maintenance and new["status"] in TERMINAL_STATUSES and (
+        new["status"] != old.get("status") or new.get("causal_research") != old.get("causal_research")
+    ):
+        raise ValueError("use finalize with supporting assessments to land a new research outcome")
     old_ids = old.get("advisory_ids")
     new_ids = new.get("advisory_ids")
     if not isinstance(old_ids, list) or not isinstance(new_ids, list):
@@ -734,7 +730,7 @@ def apply_updates(
                 raise RuntimeError(
                     f"revision conflict for {class_id}: expected {expected}, current {current[0]}"
                 )
-            validate_update(json.loads(current[1]), row)
+            validate_update(json.loads(current[1]), row, maintenance=not require_assessments)
             assessment_ids = sorted(set(item.get("assessment_ids", [])))
             if assessment_ids:
                 found = conn.execute(

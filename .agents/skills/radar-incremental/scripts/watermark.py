@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -19,10 +20,19 @@ def digest(path: Path) -> str:
 
 
 def advance(run: Path, watermark: Path = WATERMARK, sources: Path = SOURCES) -> dict:
+    sources.mkdir(parents=True, exist_ok=True)
+    with (sources / ".watermark.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return advance_locked(run, watermark, sources)
+
+
+def advance_locked(run: Path, watermark: Path, sources: Path) -> dict:
     current = json.loads(watermark.read_text())
-    coverage = json.loads((run / "capture" / "coverage.json").read_text())
+    capture_bytes = (run / "capture" / "coverage.json").read_bytes()
+    coverage = json.loads(capture_bytes)
     delta, summary = run / "classification" / "delta.jsonl", run / "classification" / "summary.json"
-    recorded = json.loads(summary.read_text())
+    summary_bytes = summary.read_bytes()
+    recorded = json.loads(summary_bytes)
     if coverage.get("status") != "COMPLETE":
         raise ValueError("capture is incomplete; its coverage gaps stay open and the watermark stays")
     if recorded.get("delta_sha256") != digest(delta):
@@ -31,20 +41,35 @@ def advance(run: Path, watermark: Path = WATERMARK, sources: Path = SOURCES) -> 
     if [p["sha256"] for p in recorded.get("prior_deltas", [])] != [c["sha256"] for c in chain]:
         raise ValueError("the increment was not classified against the complete recorded chain")
     window = {key: coverage["window"][key] for key in ("start", "end", "inclusive")}
+    if recorded.get("coverage") != coverage:
+        raise ValueError("classification must use this exact completed capture")
+    if instant(window["start"]) != instant(current["next_window_start"]) or window["inclusive"] is not True:
+        raise ValueError("the increment must overlap the recorded boundary day")
     if instant(window["end"]) <= instant(current["source_capture_watermark"]):
         raise ValueError("the increment does not extend the watermark")
     target = sources / "deltas" / f"{len(chain) + 1:03d}-{window['end'].replace('-', '').replace(':', '')}"
-    target.mkdir(parents=True)
-    shutil.copyfile(delta, target / "delta.jsonl")
-    shutil.copyfile(summary, target / "summary.json")
+    target.mkdir(parents=True, exist_ok=True)
+    summary_sha = hashlib.sha256(summary_bytes).hexdigest()
+    for src, expected in ((delta, recorded["delta_sha256"]), (summary, summary_sha)):
+        dest = target / src.name
+        if not dest.exists():
+            temp = dest.with_suffix(".tmp")
+            shutil.copyfile(src, temp)
+            if digest(temp) != expected:
+                raise ValueError(f"classified input changed during copy: {src}")
+            temp.replace(dest)
+        elif digest(dest) != expected:
+            raise ValueError(f"existing delta chain file differs: {dest}")
     copied = target / "delta.jsonl"
-    chain.append({"path": str(copied.relative_to(ROOT) if ROOT in copied.parents else copied), "sha256": digest(copied),
-                  "summary_sha256": digest(target / "summary.json"), "window": window,
+    chain.append({"path": str(copied.relative_to(ROOT) if ROOT in copied.parents else copied), "sha256": recorded["delta_sha256"],
+                  "summary_sha256": summary_sha, "window": window,
                   "components": recorded.get("components")})
     current.update(source_capture_watermark=window["end"], next_window_start=window["end"][:10] + "T00:00:00Z",
-                   verified_by={"run": run.name, "coverage_sha256": digest(run / "capture" / "coverage.json"),
+                   verified_by={"run": run.name, "coverage_sha256": hashlib.sha256(capture_bytes).hexdigest(),
                                 "classified_components": recorded.get("components")})
-    watermark.write_text(json.dumps(current, indent=2) + "\n")
+    temporary = watermark.with_suffix(".tmp")
+    temporary.write_text(json.dumps(current, indent=2) + "\n")
+    temporary.replace(watermark)
     return {"source_capture_watermark": window["end"], "chain_length": len(chain)}
 
 

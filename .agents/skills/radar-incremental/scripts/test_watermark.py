@@ -19,6 +19,7 @@ class WatermarkChecks(unittest.TestCase):
         prior.write_text('{"class_id": "alias-a"}\n')
         self.watermark = root / "source-watermark.json"
         self.watermark.write_text(json.dumps({"source_capture_watermark": "2026-10-04T08:13:00Z",
+                                              "next_window_start": "2026-10-04T00:00:00Z",
                                               "delta_chain": [{"path": "prior.jsonl", "sha256": sha(prior)}]}))
         self.run = root / "incremental-20261014"
         (self.run / "capture").mkdir(parents=True)
@@ -27,10 +28,11 @@ class WatermarkChecks(unittest.TestCase):
         delta.write_text('{"class_id": "alias-b"}\n')
         self.summary = {"delta_sha256": sha(delta), "components": 1,
                         "prior_deltas": [{"path": str(prior), "sha256": sha(prior)}]}
-        (self.run / "classification" / "summary.json").write_text(json.dumps(self.summary))
         self.coverage = {"status": "COMPLETE", "window": {"start": "2026-10-04T00:00:00Z",
                                                           "end": "2026-10-14T00:00:00.5Z", "inclusive": True}}
         (self.run / "capture" / "coverage.json").write_text(json.dumps(self.coverage))
+        self.summary["coverage"] = self.coverage
+        (self.run / "classification" / "summary.json").write_text(json.dumps(self.summary))
         self.sources = root / "sources"
 
     def tearDown(self):
@@ -42,6 +44,30 @@ class WatermarkChecks(unittest.TestCase):
         current = json.loads(self.watermark.read_text())
         self.assertEqual(current["next_window_start"], "2026-10-14T00:00:00Z")
         self.assertTrue((self.sources / "deltas" / "002-20261014T000000.5Z" / "delta.jsonl").is_file())
+
+    def test_recover_interrupted_chain_copy_and_preserve_conflicting_file(self):
+        target = self.sources / "deltas" / "002-20261014T000000.5Z"
+        target.mkdir(parents=True)
+        copied = target / "delta.jsonl"
+        before = self.watermark.read_bytes()
+        copied.write_text("different")
+        with self.assertRaisesRegex(ValueError, "chain file differs"):
+            advance(self.run, self.watermark, self.sources)
+        self.assertEqual(self.watermark.read_bytes(), before)
+        self.assertEqual(copied.read_text(), "different")
+        copied.write_bytes((self.run / "classification" / "delta.jsonl").read_bytes())
+        self.assertEqual(advance(self.run, self.watermark, self.sources)["chain_length"], 2)
+
+    def test_gap_or_substituted_capture_keeps_the_watermark(self):
+        before = self.watermark.read_bytes()
+        self.coverage["window"]["start"] = "2026-10-06T00:00:00Z"
+        (self.run / "capture" / "coverage.json").write_text(json.dumps(self.coverage))
+        with self.assertRaisesRegex(ValueError, "exact completed capture"):
+            advance(self.run, self.watermark, self.sources)
+        (self.run / "classification" / "summary.json").write_text(json.dumps(self.summary))
+        with self.assertRaisesRegex(ValueError, "boundary day"):
+            advance(self.run, self.watermark, self.sources)
+        self.assertEqual(self.watermark.read_bytes(), before)
 
     def test_incomplete_capture_or_broken_chain_keeps_the_watermark(self):
         before = self.watermark.read_text()

@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import sys
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -133,7 +136,7 @@ def adjudicate(case, value, **decision):
 
 
 def review(case, decision='ACCEPT', follow_ups=None):
-    cited = case / 'adjudicator' / 'REPORT.md'
+    cited = case / 'adjudicator' / 'evidence' / 'source.txt'
     (case / 'reviewer' / 'review.json').write_text(json.dumps({
         'decision': decision, 'basis': 'Fixture review.',
         'evidence': [{'path': str(cited), 'sha256': digest(cited)}],
@@ -284,6 +287,19 @@ def test_a_review_may_cite_the_case_inputs_but_not_unsealed_files(env):
                 radar_case.review_of(case)
 
 
+def test_accept_requires_a_pinned_source_beyond_the_lane_conclusion(env):
+    _, prepare = env
+    prepare('alias-a')
+    case = checked('001', record('alias-a'))
+    path = case / 'reviewer' / 'review.json'
+    cited = case / 'adjudicator' / 'REPORT.md'
+    for evidence, error in (({'path': str(cited), 'sha256': digest(cited)}, 'source evidence'),
+                            ({'path': str(case / 'absent'), 'sha256': None}, 'pinned')):
+        path.write_text(json.dumps({'decision': 'ACCEPT', 'basis': 'Fixture.', 'evidence': [evidence]}))
+        with pytest.raises(ValueError, match=error):
+            radar_case.review_of(case)
+
+
 def test_a_researched_blocker_lands_as_blocked(env):
     fake, prepare = env
     prepare('alias-a')
@@ -366,6 +382,22 @@ def test_more_models_give_more_independent_lanes(env):
     review(case)
     assert radar_case.land('pilot')[0]['phase'] == 'LANDED'
     assert len(fake.assessments) == 5
+
+
+def test_simultaneous_prompts_keep_both_assignments(env):
+    _, prepare = env
+    prepare('alias-a')
+    both = Barrier(2)
+
+    def assign(role, model):
+        both.wait(timeout=5)
+        return radar_case.prompt('pilot', '001', role, model)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(assign, 'auditor1', 'model-a'), pool.submit(assign, 'auditor2', 'model-b')]
+        assert all(f.result() for f in futures)
+    info = radar_case.read(radar_case.case_dir('pilot', '001') / 'case.json')
+    assert {k: v['model'] for k, v in info['roles'].items()} == {'auditor1': 'model-a', 'auditor2': 'model-b'}
 
 
 def test_only_preferred_models_and_one_model_per_auditor(env):

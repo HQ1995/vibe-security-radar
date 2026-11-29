@@ -73,6 +73,13 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(queries[4]["lastModStartDate"], [WINDOW["start"]])
         self.assertEqual(queries[5]["pubEndDate"], [WINDOW["end"]])
 
+    def test_source_specific_timestamp_precision(self):
+        window = dict(WINDOW, start="2026-11-27T00:00:00.100Z", end="2026-11-28T23:59:59.999Z")
+        gh = httpx.URL(fetch.stream_url("ghsa-reviewed", window)).params
+        self.assertEqual(gh["modified"], "2026-11-27T00:00:00Z..2026-11-28T23:59:59Z")
+        nvd = httpx.URL(fetch.stream_url("nvd-published", window)).params
+        self.assertEqual(nvd["pubEndDate"], window["end"])
+
     def test_hash_verified_resume_without_network(self):
         self.run_capture()
         self.requests.clear()

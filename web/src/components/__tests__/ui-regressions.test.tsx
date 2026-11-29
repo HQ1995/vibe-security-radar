@@ -70,7 +70,7 @@ describe("server-rendered charts", () => {
     expect(trend).not.toContain("researched");
   });
 
-  it("shows how much of each month was researched next to its findings", () => {
+  it("shows the share of advisories with an outcome next to each month’s findings", () => {
     const trend = renderToStaticMarkup(
       <TrendChart
         data={withResearchCoverage(
@@ -90,9 +90,9 @@ describe("server-rendered charts", () => {
       />,
     );
 
-    expect(trend).toContain("Feb 2026: 5 findings, 4% of 1,000 advisories researched");
-    expect(trend).toContain("Only 4%–18% of each month&#x27;s advisories");
-    expect(trend).toContain("Share of the month&#x27;s advisories researched");
+    expect(trend).toContain("Feb 2026: 5 findings, 4% of 1,000 advisories with a recorded outcome");
+    expect(trend).toContain("4%–18% of advisories have a recorded outcome");
+    expect(trend).toContain("Share of advisories with a recorded outcome");
     expect(trend).toContain("18% of 2,000");
   });
 });
@@ -112,6 +112,7 @@ describe("homepage hierarchy", () => {
     );
     expect(html).toContain("Star on GitHub");
     expect(html).toContain("Covered advisories");
+    expect(html).toContain("Cases with a recorded outcome");
     expect(html).toContain(
       `${formatMonthShort(snapshot.coverage_from!.slice(0, 7))} – ${formatMonthShort(snapshot.coverage_to!.slice(0, 7))}`,
     );

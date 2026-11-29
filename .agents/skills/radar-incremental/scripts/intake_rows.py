@@ -7,6 +7,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from build_delta import timestamp
+
 POLICY = ("New since the original universe, active reviewed advisory published in the frozen incremental "
           "window, one corroborated product repository, no identity/source conflict or foreign occupancy. "
           "Includes explicitly linked earlier off-ledger precursor identities; preserve their existing class_id.")
@@ -35,7 +37,7 @@ def reviewed_records(component: dict) -> list[dict]:
 
 
 def admissible(component: dict, window: dict) -> bool:
-    start, end = instant(window["start"]), instant(window["end"])
+    start, end = timestamp(window["start"]), timestamp(window["end"])
     return (component["routing"] == "PRODUCT_SOURCE_REVIEW"
             and component["identity"] in {"NEW_TO_UNIVERSE", "EXISTING_UNIVERSE_NOT_IN_LEDGER"}
             and not component["ledger_class_ids"] and not component["occupancy"]
@@ -43,17 +45,17 @@ def admissible(component: dict, window: dict) -> bool:
             and len(component["reviewed_product_repositories"]) == 1
             and (component["identity"] != "EXISTING_UNIVERSE_NOT_IN_LEDGER"
                  or len(component["prior_universe_class_ids"]) == 1)
-            and any(start <= instant(r["published"]) <= end for r in reviewed_records(component)))
+            and any(start <= timestamp(r["published"]) <= end for r in reviewed_records(component)))
 
 
-def row(component: dict, window: dict, delta: Path, coverage: Path) -> dict:
+def row(component: dict, window: dict, delta: Path, delta_sha: str, coverage_sha: str) -> dict:
     repository = component["reviewed_product_repositories"][0]
     label = "incremental-reviewed-intake-" + instant(window["end"]).strftime("%Y%m%d")
     return {"advisories": len(component["public_ids"]), "advisory_ids": component["public_ids"],
             "advisory_ids_source": label, "class_id": owner(component),
             "repo": repository.removeprefix("https://github.com/"), "status": "UNANALYZED",
             "source_intake": {
-                "admission_policy": POLICY, "delta_path": str(delta.resolve()), "delta_sha256": digest(delta),
+                "admission_policy": POLICY, "delta_path": str(delta.resolve()), "delta_sha256": delta_sha,
                 "records": component["source_records"],
                 "repository_mapping": {
                     "basis": MAPPING_BASIS, "repository": repository.removeprefix("https://github.com/"),
@@ -61,7 +63,7 @@ def row(component: dict, window: dict, delta: Path, coverage: Path) -> dict:
                                   "repository": r["reviewed_product_repository"], "source_id": r["source_id"]}
                                  for r in reviewed_records(component)]},
                 "research_acceptance": "NOT_ASSESSED_BY_INTAKE",
-                "source_coverage_sha256": digest(coverage),
+                "source_coverage_sha256": coverage_sha,
                 "window": {key: window[key] for key in ("end", "inclusive", "start")}}}
 
 
@@ -77,11 +79,18 @@ def prior_identities(prior: list[Path]) -> dict[str, dict]:
 
 
 def select(delta: Path, coverage: Path, universe: Path, prior: list[Path]) -> tuple[list[dict], list[dict]]:
-    window = json.loads(coverage.read_text())["window"]
+    capture_bytes, delta_bytes = coverage.read_bytes(), delta.read_bytes()
+    capture = json.loads(capture_bytes)
+    summary = json.loads(delta.with_name("summary.json").read_text())
+    delta_sha, coverage_sha = hashlib.sha256(delta_bytes).hexdigest(), hashlib.sha256(capture_bytes).hexdigest()
+    if (capture.get("status") != "COMPLETE" or summary.get("coverage") != capture
+            or summary.get("delta_sha256") != delta_sha):
+        raise ValueError("intake requires the classified delta and its completed capture")
+    window = capture["window"]
     original = {json.loads(line)["class_id"] for line in universe.read_text().splitlines() if line.strip()}
     earlier = prior_identities(prior)
     admitted, deferred = {}, []
-    for line in delta.read_text().splitlines():
+    for line in delta_bytes.splitlines():
         component = json.loads(line)
         if not admissible(component, window):
             continue
@@ -92,7 +101,7 @@ def select(delta: Path, coverage: Path, universe: Path, prior: list[Path]) -> tu
             continue
         if owner(component) in admitted:
             raise ValueError(f"{owner(component)}: two components claim one class ID; resolve the identity conflict")
-        admitted[owner(component)] = row(component, window, delta, coverage)
+        admitted[owner(component)] = row(component, window, delta, delta_sha, coverage_sha)
         if component["identity"] == "EXISTING_UNIVERSE_NOT_IN_LEDGER":
             if owner(component) not in earlier:
                 raise ValueError(f"{owner(component)}: off-ledger precursor missing from the prior delta chain")

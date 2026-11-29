@@ -42,8 +42,8 @@ printf '%s' "$A" | python3 .agents/skills/radar-lead/scripts/role_session.py --m
   --scratch $P --out research/<run>/<NNN>/<role>   # reviewer: add --require review.json
 ```
 
-Prompt the lanes of one case a few seconds apart: `prompt` rewrites `case.json`, and two at the
-same instant can drop one role's record. Start all auditors of a case before waiting, and wait for
+The leader can prompt the lanes concurrently. A per-case lock serializes model selection and
+assignment recording. Start all auditors of a case before waiting, and wait for
 every one before `seal`; `reply.md` holds each summary and `session-status.json` how the session
 ended (exit 0, 124 timeout, 125 stopped for a tool loop). A stopped loop or timeout is an
 execution failure: start the lane again on a model it has not failed on.

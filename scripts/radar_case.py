@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -221,10 +222,16 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) ->
 
 
 def prompt(run: str, key: str, role: str, model: str, host: str | None = None) -> str:
-    root = run_dir(run)
+    case = case_dir(run, key)
+    with (case / '.prompt.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return assign_prompt(case, role, model, host)
+
+
+def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
+    root = case.parent
     if (root / 'STOP').exists():
         raise ValueError('run stopped; resolve the stop with the user first')
-    case = case_dir(run, key)
     info = read(case / 'case.json')
     if 'claim' not in info:
         raise ValueError('case is not claimed; see status')
@@ -247,7 +254,7 @@ def prompt(run: str, key: str, role: str, model: str, host: str | None = None) -
               'repo': info.get('repo') or 'not recorded', 'case': case, 'run_dir': root, 'inputs': case / 'inputs',
               'out': case / role, 'scratch': case / 'scratch' / role, 'clones': CLONES, 'skills': SKILLS,
               'repo_root': REPO, 'cutoff': info['cutoff'], 'contract_version': CONTRACT_VERSION,
-              'minutes': MINUTES[kind], 'run': run, 'key': key, 'n': len(lanes),
+              'minutes': MINUTES[kind], 'run': root.name, 'key': case.name, 'n': len(lanes),
               'lanes': '\n'.join(f'- {lane}: {case / lane}' for lane in lanes)}
     text = (ASSIGNMENTS / f'{kind}.md').read_text().format_map(values)
     path = case / 'assignments' / f'{role}.md'
@@ -430,13 +437,29 @@ def review_of(case: Path) -> dict:
     sealed = {p: sha for name, entry in read(case / 'SEAL.json').items() if name != 'at'
               for p, sha in entry['files'].items()}
     sealed.update({str(p): digest(p) for p in files_of(case / 'inputs')})
-    sealed.update({str(p): digest(p) for p in files_of(case / 'reviewer') if p != path})
+    reviewer_receipts = {str(p): digest(p) for p in files_of(case / 'reviewer' / 'evidence')}
+    sealed.update(reviewer_receipts)
     evidence = review.get('evidence')
-    if (review.get('decision') not in {'ACCEPT', 'RETURN'} or not str(review.get('basis') or '').strip()
+    if (review.get('decision') not in {'ACCEPT', 'RETURN'}
+            or not isinstance(review.get('basis'), str) or not review['basis'].strip()
             or not isinstance(evidence, list) or not evidence
-            or any(not isinstance(item, dict) or sealed.get(str(Path(item.get('path', '')))) != item.get('sha256')
+            or any(not isinstance(item, dict) or not isinstance(item.get('path'), str)
+                   or item['path'] not in sealed or sealed[item['path']] != item.get('sha256')
                    for item in evidence)):
         raise ValueError('review.json needs decision ACCEPT or RETURN, a basis and evidence pinned to sealed files')
+    if review['decision'] == 'ACCEPT':
+        sources = set(reviewer_receipts)
+        for entry in read(case / 'inputs' / 'SOURCES.json')['sources']:
+            if entry.get('retained') and entry.get('file'):
+                source = str(case / 'inputs' / entry['file'])
+                if source in sealed and sealed[source] == entry.get('sha256'):
+                    sources.add(source)
+        for pinned in sealed:
+            parts = Path(pinned).relative_to(case).parts
+            if len(parts) > 2 and parts[1] in ('evidence', 'checks'):
+                sources.add(pinned)
+        if not any(item['path'] in sources for item in evidence):
+            raise ValueError('an ACCEPT review must cite a retained advisory, source evidence or a recheck receipt')
     if review['decision'] == 'RETURN' and not str(review.get('next_question') or '').strip():
         raise ValueError('a RETURN review needs the next_question')
     follow_ups = review.get('follow_ups', [])

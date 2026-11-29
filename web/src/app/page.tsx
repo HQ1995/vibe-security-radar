@@ -179,7 +179,7 @@ export default function HomePage() {
     0,
     7,
   );
-  const coveredTo = (research.snapshot.coverage_to ?? "2026-08-16").slice(0, 7);
+  const coveredTo = (research.snapshot.coverage_to ?? research.snapshot.source_cutoff).slice(0, 7);
 
   return (
     <main>
@@ -291,7 +291,7 @@ export default function HomePage() {
                 detail={`${formatMonthShort(coveredFrom)} – ${formatMonthShort(coveredTo)}`}
               />
               <HeadlineStat
-                label="Fully researched"
+                label="Cases with a recorded outcome"
                 value={formatCount(research.snapshot.ledger_reviewed ?? 0)}
                 detail={`${Math.round(((research.snapshot.ledger_reviewed ?? 0) / Math.max(1, research.snapshot.ledger_total ?? 0)) * 100)}% of covered advisories so far`}
               />

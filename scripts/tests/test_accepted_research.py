@@ -34,6 +34,15 @@ def _row() -> dict:
     }
 
 
+def test_maintenance_preserves_existing_terminal_research():
+    row = _row()
+    ledger_store.validate_update(row, {**row, "repo": "new/project"}, maintenance=True)
+    for previous in ({**row, "status": "UNANALYZED"}, {**row, "causal_research": {}}):
+        with pytest.raises(ValueError, match="use finalize"):
+            ledger_store.validate_update(previous, row, maintenance=True)
+        ledger_store.validate_update(previous, row)
+
+
 def test_envelope_uses_one_accepted_record_without_historical_field_mixing():
     row = _row()
     assert audit_envelope.payloads(row) == [row["causal_research"]]

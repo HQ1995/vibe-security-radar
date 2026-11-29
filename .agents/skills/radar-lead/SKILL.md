@@ -99,8 +99,8 @@ finding is itself one of the defects above.
 Write `reviewer/review.json` with `decision` `ACCEPT` or `RETURN`, a substantive `basis`,
 `evidence` entries (absolute path and SHA-256 of sealed files, neutral inputs or its own receipts in
 `reviewer/evidence`, which landing seals), `follow_ups` (a list, possibly empty), and for RETURN
-the `next_question`. Accept a BLOCKED outcome only when the blocker is researched, not an
-execution failure.
+the `next_question`. An ACCEPT cites at least one retained advisory, sealed source receipt or
+reviewer recheck. A BLOCKED outcome requires evidence of the research blocker.
 
 ## 5. Land
 

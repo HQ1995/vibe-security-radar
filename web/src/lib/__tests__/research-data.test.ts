@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildResearchTimeline,
+  withResearchCoverage,
   getAiToolDistribution,
   getCauseDistribution,
   getLanguageDistribution,
@@ -16,6 +17,11 @@ import {
 } from "@/lib/research-data";
 
 describe("canonical research data", () => {
+  it("includes coverage for a month with no published finding", () => {
+    expect(withResearchCoverage([], [{ month: "2026-11", advisories: 5, researched: 0 }]))
+      .toEqual([{ month: "2026-11", count: 0, advisories: 5, researched: 0 }]);
+  });
+
   it("resolves aliases and derives a timeline from the case array", () => {
     const snapshot = getResearchSnapshot();
     const timeline = getResearchTimeline();

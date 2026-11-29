@@ -145,7 +145,7 @@ export function TrendChart({
         share && share > 0 ? Math.max(4, (share / shareMax) * 100) : 0,
       partial: cutoffIsPartial && entry.month === cutoffMonth,
       label: labels[index],
-      title: `${name}: ${findings(entry.count)}${share === null ? "" : `, ${percent(share)} of ${entry.advisories?.toLocaleString("en-US")} advisories researched`}`,
+      title: `${name}: ${findings(entry.count)}${share === null ? "" : `, ${percent(share)} of ${entry.advisories?.toLocaleString("en-US")} advisories with a recorded outcome`}`,
     };
   });
   const focused = active === null ? null : columns[active];
@@ -253,7 +253,7 @@ export function TrendChart({
                           .join(", ")}`
                       : focused.share === null
                         ? ""
-                        : ` · ${percent(focused.share)} of ${focused.advisories?.toLocaleString("en-US")} researched`}
+                        : ` · ${percent(focused.share)} of ${focused.advisories?.toLocaleString("en-US")} with a recorded outcome`}
                     {focused.count ? (
                       <Link
                         href={`/cves?month=${focused.month}`}
@@ -372,7 +372,7 @@ export function TrendChart({
             <div className={`${AXIS} mt-5`} aria-hidden="true">
               <span />
               <p className="mb-2 text-xs font-medium text-foreground">
-                Share of the month&apos;s advisories researched
+                Share of advisories with a recorded outcome
               </p>
               <div className="relative h-10">
                 <span className="absolute right-0 top-0 -translate-y-1/2 text-[11px] leading-none tabular-nums text-muted-foreground">
@@ -457,7 +457,7 @@ export function TrendChart({
                   : null}
                 {hasCoverage ? (
                   <th className="py-2 text-right font-medium">
-                    Advisories researched
+                    Advisories with an outcome
                   </th>
                 ) : null}
               </tr>
@@ -515,7 +515,7 @@ export function TrendChart({
       {hasCoverage ? (
         <p className="mt-4 max-w-3xl text-sm leading-6 text-muted-foreground">
           <span className="font-medium text-foreground">Note: </span>
-          {`Only ${coverageRange} of each month's advisories have been researched so far, so a short bar can mean little research rather than few AI-caused vulnerabilities.`}
+          {`Across these months, ${coverageRange} of advisories have a recorded outcome. Outcomes include earlier assessments and cases with insufficient evidence.`}
         </p>
       ) : null}
       {cutoffIsPartial ? (

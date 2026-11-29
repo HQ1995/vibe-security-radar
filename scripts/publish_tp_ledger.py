@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -107,7 +108,7 @@ def load_ledger_rows(*, from_export: bool = False) -> list[dict]:
     return [json.loads(raw) for (raw,) in fetched]
 
 LEDGER_WINDOW_START = "2025-05-01"
-LEDGER_WINDOW_END = "2026-09-26"
+SOURCE_WATERMARK = ROOT / "artifacts/source-watermark.json"
 GHSA_RE = re.compile(r"GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", re.I)
 CVE_RE = re.compile(r"(?<![A-Z0-9])CVE-\d{4}-\d{4,7}(?![A-Z0-9])", re.I)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
@@ -1397,47 +1398,13 @@ def load_json(path: Path) -> object:
     return payload
 
 
-def ledger_census(*, from_export: bool = False) -> dict[str, int]:
-    counts = {
-        "AI_ROOT_CAUSE": 0,
-        "AI_CODE_FLAWED": 0,
-        "NOT_AI": 0,
-        "BLOCKED": 0,
-        "FALSE_POSITIVE": 0,
-        "PARTIALLY_ANALYZED": 0,
-        "UNANALYZED": 0,
-    }
-    total = 0
-    if from_export:
-        for row in _read_export_rows():
-            total += 1
-            status = row.get("status")
-            if status in counts:
-                counts[status] += 1
-    else:
-        ledger_store.load_env()
-        agg = ledger_store.snapshot_aggregates()
-        raw_statuses = agg["statuses"] or {}
-        if isinstance(raw_statuses, str):
-            raw_statuses = json.loads(raw_statuses)
-        statuses = {str(key): int(value) for key, value in dict(raw_statuses).items()}
-        counts = {key: statuses.get(key, 0) for key in counts}
-        total = int(agg["rows"])
-    closed = (
-        counts["AI_ROOT_CAUSE"]
-        + counts["AI_CODE_FLAWED"]
-        + counts["NOT_AI"]
-        + counts["BLOCKED"]
-        + counts["FALSE_POSITIVE"]
-    )
-    in_progress = counts["PARTIALLY_ANALYZED"]
-    not_started = counts["UNANALYZED"]
+def ledger_census(rows: list[tuple[str, str, bool, str | None]]) -> dict[str, int]:
+    counts = Counter(status for _, status, duplicate, _ in rows if not duplicate)
     return {
-        "total": total,
-        "reviewed": closed + in_progress,
-        "in_progress": in_progress,
-        "not_started": not_started,
-        "closed": closed,
+        "total": counts.total(),
+        "closed": sum(counts[status] for status in ledger_store.TERMINAL_STATUSES),
+        "in_progress": counts["PARTIALLY_ANALYZED"],
+        "not_started": counts["UNANALYZED"],
     }
 
 
@@ -1453,13 +1420,13 @@ FROM rows
 """
 
 
-def coverage_rows(*, from_export: bool = False) -> list[tuple[str, str, bool, str | None]]:
-    if not from_export:
+def coverage_rows(export_rows: list[dict] | None = None) -> list[tuple[str, str, bool, str | None]]:
+    if export_rows is None:
         ledger_store.load_env()
         with ledger_store.connect() as conn:
             return [(cid, status, bool(duplicate), first) for cid, status, duplicate, first in conn.execute(COVERAGE_SQL)]
     out = []
-    for row in _read_export_rows():
+    for row in export_rows:
         dates = [
             str(record["published"])
             for record in (row.get("source_intake") or {}).get("records") or []
@@ -1887,7 +1854,9 @@ def main(argv: list[str] | None = None) -> None:
         reverse=True,
     )
     dated = sum(1 for item in cases if item.get("published_at"))
-    census = ledger_census(from_export=from_export)
+    coverage = coverage_rows(rows if from_export else None)
+    census = ledger_census(coverage)
+    cutoff = datetime.fromisoformat(load_json(SOURCE_WATERMARK)["source_capture_watermark"]).date().isoformat()
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {
         "snapshot": {
@@ -1913,8 +1882,8 @@ def main(argv: list[str] | None = None) -> None:
             "unknown_publication_dates": len(cases) - dated,
             "date_policy": "GHSA_OR_CVE_PUBLISHED_ONLY",
             "coverage_from": LEDGER_WINDOW_START,
-            "coverage_to": LEDGER_WINDOW_END,
-            "source_cutoff": LEDGER_WINDOW_END,
+            "coverage_to": cutoff,
+            "source_cutoff": cutoff,
             "generated_at": generated_at,
             "ledger": (
                 "artifacts/ledger.jsonl"
@@ -1930,10 +1899,10 @@ def main(argv: list[str] | None = None) -> None:
                 "publication, and how many of them have a terminal research status."
             ),
             "months": research_coverage(
-                coverage_rows(from_export=from_export),
+                coverage,
                 load_json(ADVISORY_MONTHS).get("months") or {},
                 LEDGER_WINDOW_START[:7],
-                LEDGER_WINDOW_END[:7],
+                cutoff[:7],
             ),
         },
         "cases": cases,
@@ -1944,8 +1913,8 @@ def main(argv: list[str] | None = None) -> None:
         window = ai_commit_census.get("window") or {}
         payload["ai_commit_census"] = {
             "window": {
-                "since": str(window.get("since") or LEDGER_WINDOW_START),
-                "until": str(window.get("until") or LEDGER_WINDOW_END),
+                "since": str(window["since"]),
+                "until": str(window["until"]),
             },
             "repos_scanned": ai_commit_census.get("repos_scanned") or 0,
             "repos_missing": ai_commit_census.get("repos_missing") or [],

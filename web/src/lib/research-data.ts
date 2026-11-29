@@ -291,13 +291,11 @@ export function withResearchCoverage(
   timeline: readonly ResearchMonth[],
   coverage: readonly ResearchCoverageMonth[],
 ): ResearchMonth[] {
-  const byMonth = new Map(coverage.map((entry) => [entry.month, entry]));
-  return timeline.map((entry) => {
-    const found = byMonth.get(entry.month);
-    return found
-      ? { ...entry, advisories: found.advisories, researched: found.researched }
-      : entry;
-  });
+  const byMonth = new Map(timeline.map((entry) => [entry.month, entry]));
+  for (const entry of coverage) {
+    byMonth.set(entry.month, { count: 0, ...byMonth.get(entry.month), ...entry });
+  }
+  return [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month));
 }
 
 export function getResearchTimeline(): ResearchMonth[] {
@@ -408,7 +406,11 @@ export function getAiToolBaseRate(): {
   readonly unavailable: boolean;
 } {
   const census = snapshot.ai_commit_census;
-  if (!census) {
+  if (
+    !census ||
+    census.window.since !== snapshot.snapshot.coverage_from ||
+    census.window.until !== snapshot.snapshot.coverage_to
+  ) {
     return {
       rows: [],
       markedAiCommits: 0,
