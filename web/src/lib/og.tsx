@@ -7,12 +7,10 @@ export const OG_MUTED = "#5d6472";
 export const OG_RULE = "#d8dbe2";
 export const OG_BLUE = "#2357e6";
 
-const asset = (...parts: string[]) => path.join(process.cwd(), ...parts);
-
 export async function ogFonts() {
   const [regular, semibold, mono] = await Promise.all(
     ["Geist-Regular.woff", "Geist-SemiBold.woff", "GeistMono-Medium.woff"].map(
-      (file) => readFile(asset("src", "assets", "fonts", file)),
+      (file) => readFile(path.join(process.cwd(), "src/assets/fonts", file)),
     ),
   );
   return [
@@ -40,7 +38,7 @@ export async function ogFonts() {
 export async function ogToolIcon(key: string): Promise<string | null> {
   const file = key === "openai_codex" ? "chatgpt-64.png" : `${key}.svg`;
   try {
-    const data = await readFile(asset("public", "icons", "tools", file));
+    const data = await readFile(path.join(process.cwd(), "public/icons/tools", file));
     const type = file.endsWith(".png") ? "image/png" : "image/svg+xml";
     return `data:${type};base64,${data.toString("base64")}`;
   } catch {
