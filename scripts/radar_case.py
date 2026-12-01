@@ -652,6 +652,14 @@ def decisions(case: Path, info: dict) -> dict:
     adjudicated = case / 'adjudicator'
     research = read(adjudicated / 'research.json')
     entry = absolute({**read(adjudicated / 'decision.json'), 'research': research.get('research', research)}, adjudicated)
+    # The reduction compares full reports. Keep the separately frozen blind reading alongside them.
+    if info.get('focused') and isinstance(entry.get('resolutions'), dict):
+        for resolution in entry['resolutions'].values():
+            claims = resolution.get('claims') if isinstance(resolution, dict) else None
+            if isinstance(claims, dict) and set(claims) == {*lanes_of(info), 'blind'}:
+                blind = claims['blind']
+                if isinstance(blind, str) and blind.strip() and 'blind_claim' not in resolution:
+                    resolution['blind_claim'] = claims.pop('blind')
     entry['sha256'] = {**{lane: digest(case / lane / 'record.json') for lane in lanes_of(info)},
                        'accepted': digest(adjudicated / 'record.json')}
     pinned = {'manifest': case / 'manifest.txt',

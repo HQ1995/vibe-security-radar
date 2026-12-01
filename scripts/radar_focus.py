@@ -168,7 +168,7 @@ def document_prompt(role, info, dimensions, direct):
     if role == 'adjudicator':
         result += (" Include decision with status, basis, reviewed_dimensions, resolutions, evidence and "
                    "next_question. Resolve material differences and shared assumptions. Address the blind facts "
-                   "and cite their supplied digest alongside primary evidence.")
+                   "and cite their supplied digest alongside primary evidence. Use only full auditor lane names in resolution.claims; put any blind reading in resolution.blind_claim.")
     return result
 
 

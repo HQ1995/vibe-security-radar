@@ -632,8 +632,17 @@ def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
     render('adjudicator', 'model-strong', {**draft, 'decision': decision})
     assert not radar_case.check('focus', '001', dry_run=True)['ready']
     decision['evidence'].append({'path': str(c / 'factcheck/facts.json'), 'sha256': digest(c / 'factcheck/facts.json')})
+    decision['resolutions'] = {'ai': {'claims': {'auditor1': 'No marker.', 'auditor2': 'No marker.',
+                                                  'blind': 'Insufficient authorship evidence.'},
+                                      'observation': 'The original document names the author.',
+                                      'reasoning': 'The full reports checked the same change.',
+                                      'conclusion': 'No disclosure on this change.', 'evidence': [pin]}}
     render('adjudicator', 'model-strong', {**draft, 'decision': decision})
     assert radar_case.check('focus', '001')['phase'] == 'CHECKED'
+    resolution = radar_case.read(c / 'decisions.json')['reduction']['cases']['alias-a']['resolutions']['ai']
+    assert resolution['blind_claim'] == decision['resolutions']['ai']['claims']['blind']
+    assert set(resolution['claims']) == {'auditor1', 'auditor2'}
+    assert radar_case.read(c / 'adjudicator/decision.json')['resolutions'] == decision['resolutions']
     radar_case.prompt('focus', '001', 'reviewer', 'model-strong')
     radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': 'Source independently checked.',
                                                  'evidence': [pin]})
