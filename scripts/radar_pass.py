@@ -1,5 +1,6 @@
 """Freeze the canonical review population and count independent reviews from this pass."""
 import argparse
+import fcntl
 from collections import Counter
 import json
 from pathlib import Path
@@ -88,28 +89,27 @@ def review_state(directory, info, state, current):
         return "NEEDS_RECHECK"
     if review["decision"] == "RETURN":
         return "RETURNED"
-    if gate["outcome"] == "BLOCKED":
-        return "RESEARCH_BLOCKED"
-    if gate["outcome"] != "ACCEPTED" or not gate["delivery_valid"]:
+    blocked = gate["outcome"] == "BLOCKED"
+    if gate["outcome"] not in {"ACCEPTED", "BLOCKED"} or not gate["delivery_valid"]:
         return "NEEDS_RECHECK"
     if state["phase"] == "CHECKED":
         if current is None or ledger_store.sha256(ledger_store.raw_row(current)) != info["base"]["row_sha256"]:
             return "NEEDS_RECHECK"
-        return "REVIEW_ACCEPTED"
+        return "RESEARCH_BLOCKED" if blocked else "REVIEW_ACCEPTED"
     patch = case.read(directory / "land/patch.jsonl")
     if ("reviewer" not in seal or not state.get("change_set_id")
             or state["revision"] != patch["expected_revision"] + 1
-            or state["status"] != patch["row"]["status"] or state["status"] == "BLOCKED"):
+            or state["status"] != patch["row"]["status"] or (state["status"] == "BLOCKED") != blocked):
         return "NEEDS_RECHECK"
     if current != patch["row"] and not reviewed_followup(directory, info, state, patch["row"], current):
         return "NEEDS_RECHECK"
-    return "VERIFIED_AND_LANDED"
+    return "VERIFIED_BLOCKED" if blocked else "VERIFIED_AND_LANDED"
 
 
-def progress(out, ledger):
+def pass_cases(out, ledger):
     meta = case.read(out / "pass.json")
     current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
-    counts, seen = Counter(), set()
+    seen = set()
     for run, expected in meta["batches"].items():
         path = out / f"{run}.txt"
         if case.digest(path) != expected:
@@ -120,6 +120,7 @@ def progress(out, ledger):
         seen.update(ids)
         states = dict.fromkeys(ids, "UNSTARTED")
         root = case.run_dir(run)
+        prepared = {}
         if root.exists():
             if case.read(root / "run.json")["cutoff"] != meta["cutoff"]:
                 raise ValueError(f"{run}: mismatched source cutoff")
@@ -133,14 +134,94 @@ def progress(out, ledger):
                         phase = review_state(directory, info, state, current.get(cid))
                     except (ValueError, TypeError, OSError, KeyError):
                         phase = "NEEDS_RECHECK"
-                elif phase in ("VERIFIED_AND_LANDED", "REVIEW_ACCEPTED", "UNSTARTED"):
+                elif phase in ("VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "REVIEW_ACCEPTED", "UNSTARTED"):
                     raise ValueError(f"{run}: unknown workflow phase {phase}")
                 states[cid] = phase
-        counts.update(states.values())
+                prepared[cid] = directory
+        for cid, phase in states.items():
+            yield run, cid, phase, prepared.get(cid), current.get(cid)
     if len(seen) != meta["canonical"]:
         raise ValueError("frozen denominator changed")
-    return {"canonical": len(seen), "verified": counts["REVIEW_ACCEPTED"] + counts["VERIFIED_AND_LANDED"],
-            "verified_and_landed": counts["VERIFIED_AND_LANDED"], "by_state": dict(counts)}
+
+
+def progress(out, ledger):
+    counts, verdicts = Counter(), Counter()
+    for _, _, phase, _, row in pass_cases(out, ledger):
+        counts[phase] += 1
+        if phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED"}:
+            verdicts[row["status"]] += 1
+    return {"canonical": sum(counts.values()), "verified": counts["REVIEW_ACCEPTED"] + counts["VERIFIED_AND_LANDED"],
+            "verified_and_landed": counts["VERIFIED_AND_LANDED"], "reviewed_and_landed": sum(verdicts.values()),
+            "attribution_classified": sum(verdicts[s] for s in ("AI_ROOT_CAUSE", "AI_CODE_FLAWED", "NOT_AI")),
+            "claim_refuted": verdicts["FALSE_POSITIVE"], "attribution_unresolved": verdicts["BLOCKED"],
+            "by_state": dict(counts)}
+
+
+def next_case(out, ledger, leader, fetch=True):
+    records = list(pass_cases(out, ledger))  # Validate the complete frozen population before claiming.
+    meta = case.read(out / "pass.json")
+    occupancy = case.claims.state(case.claims.load(case.claims.DEFAULT_CLAIMS))
+    priority_path = out / "priority.txt"
+    priority = priority_path.read_text().splitlines() if priority_path.exists() else []
+    rank = {cid: i for i, cid in enumerate(priority)}
+    if set(rank) - {cid for _, cid, *_ in records}:
+        raise ValueError("priority list contains a case outside this pass")
+    records.sort(key=lambda item: (item[3] is None, rank.get(item[1], len(rank))))
+    for run, cid, phase, directory, row in records:
+        root = case.run_dir(run)
+        if not row or phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "STOPPED"} or (root / "STOP").exists():
+            continue
+        if (root / "run.json").is_file() and case.read(root / "run.json")["leader"] != leader:
+            continue
+        names = {cid, *(v.casefold() for v in row["advisory_ids"])}
+        if any(holder["claimed"] and holder["owner"] != leader and key.casefold() in names
+               for (key, _), holder in occupancy.items()):
+            continue
+        if phase in {"FOREIGN_HOLD", "PREPARING"}:
+            case.prepare_case(case.read(root / "run.json"), directory, cid, case.fetch_advisory if fetch else None,
+                              len(case.lanes_of(case.read(directory / "case.json"))), retry_hold=True)
+        elif directory is None:
+            with TemporaryDirectory(dir=out) as tmp:
+                manifest = Path(tmp) / "one.txt"
+                manifest.write_text(cid + "\n")
+                case.prepare(run, manifest, leader, meta["cutoff"], fetch=fetch)
+            directory = next(p for p in case.cases(run) if case.read(p / "case.json")["class_id"] == cid)
+        state = case.state_of(directory)
+        if state["phase"] == "FOREIGN_HOLD":
+            continue
+        record = row.get("causal_research") or {}
+        pending = []
+        if state.get("stage") == "evidence":
+            work = case.read(directory / "auditor1/research.json")["research"]
+            for dimension in state.get("problems", []):
+                finding = work[dimension]
+                for route in finding["routes"]:
+                    if route["id"] == finding["next_permitted_route"]:
+                        pending.append({"dimension": dimension, "question": route["question"], "source": route["source"]})
+        return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
+                "phase": phase if phase == "NEEDS_RECHECK" else state["phase"],
+                "next": ("Reconcile the changed ledger revision with its source review." if phase == "NEEDS_RECHECK"
+                         else state.get("next") or "Start the primary and the independent blind fact check."),
+                "last_accepted_conclusion": case.radar_dossier.conclusion(record),
+                "open_question": state.get("next_question") or (pending[0]["question"] if pending else record.get("remaining_gap")),
+                **({"next_sources": pending} if pending else {}),
+                **({"problems": state["problems"]} if state.get("problems") else {})}
+    return {"next": "No available case for this leader.", **progress(out, ledger)}
+
+
+def resume(out=None, leader=None):
+    pointer = case.REPO / ".ai-slop" / "state" / "active-pass.json"
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    with pointer.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        saved = case.read(pointer) if pointer.exists() else {}
+        if out is None and not saved:
+            raise ValueError("select a frozen pass once with next DIRECTORY --leader NAME")
+        out = Path(out or saved["directory"]).resolve()
+        leader = leader or (saved.get("leader") if saved.get("directory") == str(out) else None) or "codex-case-review"
+        result = next_case(out, ledger_store.DEFAULT_LEDGER, leader)
+        case.write(pointer, {"directory": str(out), "leader": leader})
+        return result
 
 
 if __name__ == "__main__":
@@ -151,8 +232,15 @@ if __name__ == "__main__":
     new.add_argument("--batch-size", type=int, default=50)
     new.add_argument("--cutoff", required=True)
     sub.add_parser("status").add_argument("directory", type=Path)
+    nxt = sub.add_parser("next", help="resume or claim one available case from the active pass")
+    nxt.add_argument("directory", nargs="?", type=Path)
+    nxt.add_argument("--leader")
     args = cli.parse_args()
     ledger = ledger_store.DEFAULT_LEDGER
-    result = (freeze(args.directory, ledger, args.cutoff, args.batch_size)
-              if args.command == "freeze" else progress(args.directory, ledger))
+    if args.command == "freeze":
+        result = freeze(args.directory, ledger, args.cutoff, args.batch_size)
+    elif args.command == "next":
+        result = resume(args.directory, args.leader)
+    else:
+        result = progress(args.directory, ledger)
     print(json.dumps(result, sort_keys=True))

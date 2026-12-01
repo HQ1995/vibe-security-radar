@@ -12,8 +12,11 @@ from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
+import radar_dossier
+
 from audit_envelope import status_of_verdict, violations
 from audit_record_gates import CURRENT_PROTOCOL, check_withdrawal_review, check_marker_evidence, check_record, check_record_strict
+from compare_slots import RESEARCH_FIELDS
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LEDGER = ROOT / "artifacts/ledger.jsonl"
@@ -103,6 +106,7 @@ def sha256(value: str | bytes) -> str:
 def migrate() -> None:
     with connect(direct=True, write=True) as conn:
         conn.execute(SCHEMA.read_text(encoding="utf-8"))
+        conn.execute(SCHEMA.with_name("ledger_sources.sql").read_text())
     print("ledger schema is current")
 
 
@@ -113,6 +117,7 @@ def bootstrap(path: Path, actor: str) -> None:
     change_set = f"bootstrap-{uuid.uuid4()}"
     with connect(direct=True, write=True) as conn:
         conn.execute(SCHEMA.read_text(encoding="utf-8"))
+        conn.execute(SCHEMA.with_name("ledger_sources.sql").read_text())
         count = conn.execute("SELECT count(*) FROM ledger_rows").fetchone()[0]
         if count:
             raise SystemExit(f"ledger_rows is not empty ({count} rows); refusing bootstrap")
@@ -353,28 +358,28 @@ def advisory_rows(conn, public_id: str):
     return [row for row in rows if not json.loads(row[2]).get("duplicate_of_class_id")]
 
 
-def get_row(class_id: str) -> None:
-    with connect() as conn:
-        if PUBLIC_INTAKE_ID.fullmatch(class_id):
-            matches = advisory_rows(conn, class_id)
-            if len(matches) > 1:
-                ids = ", ".join(json.loads(raw)["class_id"] for _, _, raw in matches)
-                raise SystemExit(f"ambiguous advisory {class_id} on canonical rows {ids}; verify the source identity")
-            found = matches[0] if matches else None
-        else:
-            found = conn.execute(
-                "SELECT revision, change_set_id, raw_json FROM ledger_rows WHERE class_id = %s",
-                (class_id,),
-            ).fetchone()
+def lookup(conn, class_id: str):
+    if PUBLIC_INTAKE_ID.fullmatch(class_id):
+        matches = advisory_rows(conn, class_id)
+        if len(matches) > 1:
+            ids = ", ".join(json.loads(raw)["class_id"] for _, _, raw in matches)
+            raise SystemExit(f"ambiguous advisory {class_id} on canonical rows {ids}; verify the source identity")
+        found = matches[0] if matches else None
+    else:
+        found = conn.execute(
+            "SELECT revision, change_set_id, raw_json FROM ledger_rows WHERE class_id = %s",
+            (class_id,),
+        ).fetchone()
     if not found:
         raise SystemExit(f"class_id not found: {class_id}")
     revision, change_set, raw = found
-    print(
-        json.dumps(
-            {"revision": revision, "change_set_id": change_set, "row": json.loads(raw)},
-            ensure_ascii=False,
-        )
-    )
+    return {"revision": revision, "change_set_id": change_set, "row": json.loads(raw)}
+
+
+def get_row(class_id: str) -> None:
+    with connect() as conn:
+        print(json.dumps(lookup(conn, class_id), ensure_ascii=False))
+
 
 
 def validate_update(old: dict, new: dict, *, maintenance: bool = False) -> None:
@@ -426,15 +431,18 @@ def read_patches(path: Path, *, require_assessments: bool) -> list[dict]:
             withdrawal_errors = check_withdrawal_review(accepted)
             if withdrawal_errors:
                 raise SystemExit(f"{path}:{number}: " + "; ".join(withdrawal_errors))
-            if accepted["verdict"] in AI_STATUSES | {"FALSE_POSITIVE"}:
-                if accepted.get("protocol_version") != CURRENT_PROTOCOL or accepted.get("class_id") != class_id:
-                    raise SystemExit(f"{path}:{number}: research must identify this case and current protocol")
-                record_ids = accepted.get("advisory_ids")
-                if not isinstance(record_ids, list) or not record_ids or str(record_ids[0]).upper() not in intake_public_ids(item["row"]):
-                    raise SystemExit(f"{path}:{number}: keyed advisory must belong to the ledger case")
-                errors = check_record(accepted) + check_record_strict(accepted) + check_marker_evidence(accepted)
-                if errors:
-                    raise SystemExit(f"{path}:{number}: " + "; ".join(errors))
+            if accepted.get("protocol_version") != CURRENT_PROTOCOL or accepted.get("class_id") != class_id:
+                raise SystemExit(f"{path}:{number}: research must identify this case and current protocol")
+            record_ids = accepted.get("advisory_ids")
+            if record_ids != item["row"].get("advisory_ids") or not record_ids:
+                raise SystemExit(f"{path}:{number}: keyed advisory and aliases must match the ledger case")
+            errors = check_record(accepted) + check_record_strict(accepted) + check_marker_evidence(accepted)
+            if errors:
+                raise SystemExit(f"{path}:{number}: " + "; ".join(errors))
+            radar_dossier.unpack(accepted, item.get("source_bundle"))
+            dimensions = {claim["dimension"] for claim in item["source_bundle"]["claims"]}
+            if not (set(RESEARCH_FIELDS) - {"residual"} | {"review"}) <= dimensions:
+                raise ValueError("archive a primary source for each research dimension and the source review")
     if len(set(class_ids)) != len(class_ids):
         raise SystemExit(f"{path}: duplicate class_id patch")
     return sorted(patches, key=lambda item: item["row"]["class_id"])
@@ -768,15 +776,23 @@ def apply_updates(
                                  if PUBLIC_INTAKE_ID.fullmatch(i) and i.upper() not in prior_ids)
             assessment_ids = sorted(set(item.get("assessment_ids", [])))
             if assessment_ids:
+                revision_check = " AND base_ledger_revision = %s" if require_assessments else ""
+                params = (class_id, assessment_ids, expected) if require_assessments else (class_id, assessment_ids)
                 found = conn.execute(
                     """
-                    SELECT assessment_id FROM case_assessments
+                    SELECT assessment_id, verdict, metadata FROM case_assessments
                     WHERE class_id = %s AND assessment_id = ANY(%s)
-                    """,
-                    (class_id, assessment_ids),
+                    """ + revision_check,
+                    params,
                 ).fetchall()
                 if {value[0] for value in found} != set(assessment_ids):
-                    raise ValueError(f"assessment_ids do not belong to {class_id}")
+                    raise ValueError(f"assessments do not match the case or its base revision: {class_id}")
+                if require_assessments and row['status'] in TERMINAL_STATUSES:
+                    manifest = radar_dossier.manifest_of(item['source_bundle'])
+                    reviewed = radar_dossier.fingerprint(manifest)
+                    if not any(verdict == 'REVIEW_ACCEPT' and meta.get('role') == 'reviewer'
+                               and meta.get('reviewed_manifest_sha256') == reviewed for _, verdict, meta in found):
+                        raise ValueError('finalize needs a source review accepting this exact record and evidence manifest')
             revision = expected + 1
             raw = raw_row(row)
             conn.execute(
@@ -796,6 +812,8 @@ def apply_updates(
                     actor,
                 ),
             )
+            if require_assessments and row["status"] in TERMINAL_STATUSES:
+                radar_dossier.store(conn, class_id, revision, row["causal_research"], item["source_bundle"])
             changed = conn.execute(
                 """
                 UPDATE ledger_rows SET
@@ -1291,6 +1309,15 @@ def build_parser() -> argparse.ArgumentParser:
     hist_export.add_argument("--force", action="store_true")
     get = sub.add_parser("get")
     get.add_argument("class_id", help="ledger class ID or confirmed CVE/GHSA identifier")
+    dossier = sub.add_parser("dossier", help="read the accepted case and restore its verified primary sources")
+    dossier.add_argument("identifier")
+    dossier.add_argument("--out", type=Path)
+    archive = sub.add_parser("archive-sources", help="attach retained primary evidence to an existing revision")
+    archive.add_argument("identifier")
+    archive.add_argument("--revision", type=int, required=True)
+    archive_input = archive.add_mutually_exclusive_group(required=True)
+    archive_input.add_argument("--bundle", type=Path)
+    archive_input.add_argument("--sealed-case", type=Path)
     patch = sub.add_parser("apply")
     patch.add_argument("file", type=Path)
     patch.add_argument("--actor", required=True)
@@ -1333,6 +1360,51 @@ def main() -> int:
         export_history(args.out, force=args.force)
     elif args.command == "get":
         get_row(args.class_id)
+    elif args.command == "dossier":
+        with connect() as conn:
+            print(json.dumps(radar_dossier.restore(conn, lookup(conn, args.identifier), args.out), ensure_ascii=False))
+    elif args.command == "archive-sources":
+        with connect(write=True) as conn:
+            saved = lookup(conn, args.identifier)
+            if saved["revision"] != args.revision:
+                raise ValueError("canonical revision changed before archiving")
+            record = saved["row"].get("causal_research")
+            if not isinstance(record, dict) or not record:
+                raise ValueError("an accepted research record is required")
+            if args.sealed_case:
+                import radar_case
+                case = args.sealed_case.resolve()
+                prior = json.loads((case / "land/patch.jsonl").read_text())
+                revision = prior["expected_revision"] + 1
+                if prior["row"]["class_id"] != saved["row"]["class_id"] or prior["row"]["causal_research"] != record:
+                    raise ValueError("the sealed case belongs to a different accepted record")
+                version = conn.execute("SELECT checksum, source_assessment_ids FROM ledger_versions "
+                                       "WHERE class_id=%s AND revision=%s", (saved["row"]["class_id"], revision)).fetchone()
+                if (not version or version[0] != sha256(raw_row(prior["row"]))
+                        or set(version[1]) != set(prior["assessment_ids"]) or radar_case.changes(case)):
+                    raise ValueError("the sealed case does not match its original ledger version")
+                assessed = conn.execute("SELECT metadata->>'role', evidence FROM case_assessments "
+                                        "WHERE class_id=%s AND assessment_id=ANY(%s)",
+                                        (saved["row"]["class_id"], version[1])).fetchall()
+                seal = radar_case.read(case / "SEAL.json")
+                source_role = "auditor1" if radar_case.direct_review(case) else "adjudicator"
+                for name in (source_role, "reviewer"):
+                    if not any(role == name and evidence.get("files") == seal[name]["files"] for role, evidence in assessed):
+                        raise ValueError(f"archived {name} differs from the immutable assessment")
+                bundle = radar_case.case_bundle(case, record)
+            else:
+                bundle = json.loads(args.bundle.read_text())
+                # Backfill only primary sources already cited by the accepted decision.
+                evidence = {e.get("sha256") for e in record.get("evidence", []) if isinstance(e, dict)}
+                for review in record.get("withdrawal_review", {}).values():
+                    evidence.update(pin["sha256"] for pin in review["sources"])
+                required = {pin["sha256"] for review in record.get("withdrawal_review", {}).values()
+                            for pin in review["sources"]} or evidence - {None}
+                if not required <= set(bundle["blobs"]):
+                    raise ValueError("backfill omits a decisive source in the accepted record")
+                if not set(bundle["blobs"]) <= evidence:
+                    raise ValueError("backfill sources must already be pinned by the accepted record")
+            radar_dossier.store(conn, saved["row"]["class_id"], args.revision, record, bundle)
     elif args.command == "apply":
         apply_updates(args.file, args.actor, args.description)
     elif args.command == "finalize":

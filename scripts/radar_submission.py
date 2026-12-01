@@ -13,6 +13,8 @@ def encoded(obj):
 
 def documents(draft, adjudicator):
     fields = {"record", "research"} | ({"decision"} if adjudicator else set())
+    if draft.get("contract") == RESEARCH_CONTRACT:
+        draft = {k: v for k, v in draft.items() if k != "contract"}
     if set(draft) - {"execution_notes"} != fields:
         raise ValueError(f"expected {sorted(fields)} and optional execution_notes")
     record, work = draft["record"], draft["research"]
@@ -26,6 +28,9 @@ def documents(draft, adjudicator):
         work = work["research"]
     summary = [f"{record['class_id']} — {record['verdict']}"]
     report = [f"# {summary[0]}"]
+    if record.get('case_summary'):
+        report.append(record['case_summary'])
+        summary.append(record['case_summary'])
     for title, dimensions in (("Cause", ("advisory", "mechanism")), ("Impact", ()),
                               ("History", ("bic", "fix", "versions")), ("AI role", ("ai",))):
         report.append(f"## {title}")

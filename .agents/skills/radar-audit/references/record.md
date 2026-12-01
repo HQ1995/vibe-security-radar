@@ -168,6 +168,12 @@ How the causal fields read:
   (`named-no-email`) and every remaining class are step-4 `EVIDENCE_GAP`,
   not a `NOT_AI` verdict.
 
+For new cases write `case_summary` as a sentence stating the underlying claim,
+what the evidence supports about introduction or exposure, and any separate AI
+involvement in repair. Put a `source_locator` on each research dimension (JSON
+field, quoted passage, section or commit and hunk). These become the portable case
+dossier and its claim-to-source index.
+
 Verdict rule, by the change that carries the defect:
 
 - `AI_ROOT_CAUSE` — the vulnerable behavior first enters the tree in an AI-attributed change.

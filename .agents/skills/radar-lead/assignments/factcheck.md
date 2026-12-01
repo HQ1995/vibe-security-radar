@@ -4,6 +4,7 @@ Read the verdict and attribution definitions in {skills}/radar-audit/references/
 Identify the change carrying the defect, the AI activity on it, the separate repair and
 the most important missing fact. A disclosure on the repair alone cannot establish AI causation.
 Use published documents. Keep all technical observations at the level needed to support attribution.
+In basis, identify the strongest contrary evidence or the missing original source that could change the answer.
 Write {out}/facts.json with these explicit fields. Use null for unknown commit IDs or
 an inapplicable exclusion ground. Use a null missing_fact only when the decisive question is settled.
 

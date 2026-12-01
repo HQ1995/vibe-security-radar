@@ -19,7 +19,13 @@ you review a case yourself.
 
 ## 1. Select cases
 
-Write a manifest with one `class_id` per line. For new advisories, take the manifest that
+When the operator says “continue reviewing”, run `.venv/bin/python scripts/radar_pass.py next`.
+It resumes an available case or claims one case and prints the open question. Select a
+frozen pass once with `next DIRECTORY --leader NAME`. Keep the previous judgment in
+the leader session and give the blind roles only the original sources. A pass-local
+`priority.txt` may list class IDs for earlier review within the frozen population.
+
+For explicit batch selection, write a manifest with one `class_id` per line. For new advisories, take the manifest that
 [radar-incremental](../radar-incremental/SKILL.md) admitted. For the existing ledger, read the
 export (after `ledger_store.py check` shows `jsonl_byte_identical: true`) in this order:
 
@@ -57,12 +63,17 @@ and landed cases against that population. Foreign claims remain on hold.
 ## 3. Run each case
 
 1. Prompt `auditor1` on the primary model and `factcheck` on a different auditor model.
-   Give both only the neutral primary sources. Each gets a fresh session. Use published
+   Give both the original neutral source documents and the same attribution definition. Include
+   the full issuer rationale for a retired ID. For a claimed AI introduction, supply the
+   maintainer's scoped claim, the parent-to-member change and its landing. Titles and file
+   lists alone leave that question open. Each gets a fresh session. Use published
    source documents for focused reviews. The blind checker writes one evidence-backed
    `facts.json`; it can finish before the primary.
 2. Run `seal`. It freezes the blind answer, checks the primary's full draft and routes
-   the case. A positive, evidence gap, material disagreement, incomplete dimension or
-   reproducible ten-percent negative sample goes to `EXPANDED`.
+   the case. Collect missing primary material before routing an unfinished investigation. A proposed
+   causal positive, material disagreement or stable ten-percent negative sample goes
+   to `EXPANDED`. Both models can agree on a researched evidence gap. The reviewer
+   must check that they identified the same missing fact and exhausted available sources.
 3. At `CHECKED`, prompt `reviewer`. On the direct path use the blind checker's model
    in a fresh session. It now sees the frozen answers and checks the whole report against
    the sources. It names every dimension it checked. An ACCEPT records its decision and
@@ -77,7 +88,7 @@ Read `status`, not the subagents' work:
 | Phase | Next step |
 | --- | --- |
 | `HOLD` | Do what `next` says. Send the listed `problems` back to the same subagent and rerun the step. If a subagent died without delivering, prompt its role again and tell the new subagent its directory holds an unfinished attempt it may continue. |
-| `CHECKED` | Review (step 4), then land (section 5). |
+| `CHECKED` | Review the sources (section 4), then land (section 5). |
 | `RETURNED` | Run `reopen`, then give the review's `next_question` to the adjudicator as a labeled continuation, and `check` again. |
 | `STOPPED` | A refusal or operating stop. Tell the user; do not resume, rephrase or switch models until they resolve it. |
 | `FOREIGN_HOLD` | Another owner holds the case; arrange a real handoff. |

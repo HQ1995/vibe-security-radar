@@ -5,8 +5,8 @@ remain in [audit protocol](../../radar-audit/references/protocol.md) and
 [adjudication protocol](../../radar-adjudicate/references/protocol.md); command details are in
 [operations](operations.md). Run commands from the repository root unless the instructions specify `web/`.
 
-The normal path is **leader claim -> N independent reports -> adjudication -> finalize
-in Neon -> generate site data -> deploy and verify -> release**. Stop at the authorized
+Follow the [case routing policy](../SKILL.md#3-run-each-case) for independent review.
+Finalize the approved case and its private evidence archive in one transaction. Stop at the authorized
 endpoint. `release` only clears occupancy; completed work and unfinished handoffs use
 the same operation, with their different outcomes recorded in the case state.
 

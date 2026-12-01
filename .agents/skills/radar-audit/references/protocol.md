@@ -12,10 +12,10 @@ Every case answers four questions from primary evidence:
    left its repair incomplete, and in which activity (writing code, design advice,
    review, test generation).
 
-N auditors independently research the same cases. Each auditor completes every step
-below; do not divide the research chain between auditors. Work in a fresh context per
-case and save your findings before reading any other auditor's report or prior verdict.
-Use neutral primary sources, not another agent's conclusions. Retain every case.
+The primary owns the whole case. A different model independently checks the decisive
+facts and counterevidence against original sources before reading the primary answer.
+The leader applies the [single routing policy](../../radar-lead/SKILL.md#3-run-each-case).
+Keep source collection and each blind answer separate from earlier judgments.
 
 For each step, state **what you conclude, what you observed, and where the evidence is**.
 Never fill a field by guessing. Execution failure is not a researched EVIDENCE_GAP.
@@ -23,8 +23,7 @@ Never fill a field by guessing. Execution failure is not a researched EVIDENCE_G
 [Data fields](record.md) define the output. The local
 [research-work contract](research-work.md) separates supported
 conclusions from unfinished investigation; record it in the owned sidecar.
-[Submission](submission.md) covers what to deliver. One adjudicator
-subsequently reviews all reports and completes unresolved research under
+[Submission](submission.md) covers what to deliver. Expanded cases have one adjudicator who reviews both reports under
 [adjudication protocol](../../radar-adjudicate/references/protocol.md).
 
 ## Research boundary

@@ -422,6 +422,8 @@ def check_record_strict(record: dict) -> list[str]:
         problems.append(f"{cid}: strict: NOT_AI contradicts ai_on_bic true")
 
     if verdict == "NOT_AI":
+        if record.get("protocol_version") == CURRENT_PROTOCOL and bic_marker not in {"ABSENT", "ANNOTATION_ONLY"}:
+            problems.append(f"{cid}: strict: NOT_AI needs an examined causal marker with no attributable AI activity")
         identity = need("identity_class").upper().replace("-", "_")
         if identity not in IDENTITY_CLASSES:
             problems.append(

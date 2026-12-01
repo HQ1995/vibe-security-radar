@@ -26,6 +26,7 @@ the remaining uncertainty. A single entry has this shape (not a prewritten findi
   "evidence_grade": "QUALIFIED_BOUNDARY",
   "work_state": "UNFINISHED",
   "finding": "State the supported causal conclusion, conditions and counterevidence.",
+  "source_locator": "source.txt: section or line containing the decisive observation",
   "evidence": [{"path": "evidence/source.txt", "sha256": "<64 hex>"}],
   "missing_fact": "State the decisive fact still unknown.",
   "next_permitted_route": "original-member",

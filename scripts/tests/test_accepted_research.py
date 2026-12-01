@@ -78,6 +78,12 @@ def test_new_finalization_requires_explicit_projection_and_supporting_assessment
     path = tmp_path / "patch.jsonl"
 
     def check(required=True):
+        if row.get("causal_research"):
+            source = tmp_path / "source.txt"
+            source.write_bytes(b"Fixture primary statement")
+            patch["source_bundle"] = ledger_store.radar_dossier.pack(row["causal_research"], [
+                (dimension, "Fixture primary statement", "line 1", None, source, ledger_store.sha256(source.read_bytes()))
+                for dimension in (*ledger_store.RESEARCH_FIELDS, "review")])
         path.write_text(json.dumps(patch) + "\n")
         return ledger_store.read_patches(path, require_assessments=required)
 
@@ -105,6 +111,11 @@ def test_new_finalization_requires_explicit_projection_and_supporting_assessment
     with pytest.raises(SystemExit, match="verdict must match"):
         check()
     row["status"] = "BLOCKED"
+    with pytest.raises(SystemExit, match="keyed advisory"):
+        check()
+    row["advisory_ids"] = advisory["advisory_ids"]
+    row["causal_research"].update(remaining_gap="Author of original change unknown.", flip_condition="First-party authorship evidence.",
+                                  ai_marker={"state":"UNKNOWN"}, impact=IMPACT, fix_granularity=None)
     assert check()[0] == patch
     del row["causal_research"]
     with pytest.raises(SystemExit, match="requires causal_research"):

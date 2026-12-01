@@ -92,13 +92,14 @@ def env(tmp_path, monkeypatch):
 def record(cid, **changes):
     aid = IDS[cid]
     return {**REFUTED, 'class_id': cid, 'advisory_ids': [aid], 'advisory_aliases': [{'id': aid, 'state': 'ACTIVE'}],
+            'case_summary': 'The fixture claim was refuted; AI attribution is inapplicable.',
             'protocol_version': radar_case.CONTRACT_VERSION, **changes}
 
 
 def blocked(cid):
     aid = IDS[cid]
     return {**GOOD, 'class_id': cid, 'advisory_ids': [aid], 'advisory_aliases': [{'id': aid, 'state': 'ACTIVE'}],
-            'verdict': 'EVIDENCE_GAP', 'protocol_version': radar_case.CONTRACT_VERSION, 'impact': IMPACT,
+            'case_summary': 'The decisive attribution evidence is unavailable.', 'verdict': 'EVIDENCE_GAP', 'protocol_version': radar_case.CONTRACT_VERSION, 'impact': IMPACT,
             'ai_marker': {'state': 'UNKNOWN'},
             'evidence': 'The repair commit is referenced by the advisory but is not in any public repository.',
             'remaining_gap': 'the fix object is not public', 'flip_condition': 'the fix object is published'}
@@ -109,7 +110,7 @@ def deliver(directory, value):
     source = directory / 'evidence' / 'source.txt'
     source.write_text('Harmless fixture observation.\n')
     receipt = {'path': 'evidence/source.txt', 'sha256': digest(source)}
-    work = {d: {'evidence_grade': 'BOUND', 'work_state': 'COMPLETE', 'finding': 'Fixture finding.',
+    work = {d: {'evidence_grade': 'BOUND', 'work_state': 'COMPLETE', 'finding': 'Fixture finding.', 'source_locator': 'fixture observation',
                 'missing_fact': None, 'next_permitted_route': None, 'routes': [], 'evidence': [receipt]}
             for d in WORK_DIMENSIONS}
     (directory / 'REPORT.md').write_text('Fixture report.\n')
@@ -465,7 +466,7 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
         evidence.parent.mkdir()
         evidence.write_text("Neutral fixture receipt\n")
         receipt = {"path": "evidence/source.txt", "sha256": digest(evidence)}
-        work = {d: {"finding": "Fixture observation.", "evidence_grade": "BOUND", "work_state": "COMPLETE",
+        work = {d: {"finding": "Fixture observation.", "source_locator": "fixture observation", "evidence_grade": "BOUND", "work_state": "COMPLETE",
                     "missing_fact": None, "routes": [], "next_permitted_route": None, "evidence": [receipt]}
                 for d in WORK_DIMENSIONS}
         draft = {"record": record("alias-a"), "research": work}
@@ -538,7 +539,7 @@ def focused_pair(tmp_path, value=None, blind_verdict=None):
                                                              'file': src.name, 'sha256': pin['sha256']}]})
     radar_case.prompt(run, '001', 'auditor1', 'primary-model')
     radar_case.prompt(run, '001', 'factcheck', 'model-a')
-    draft = {'record': value, 'research': {k: {'finding': 'Documented fixture observation.', 'evidence': [pin],
+    draft = {'record': value, 'research': {k: {'finding': 'Documented fixture observation.', 'source_locator': 'official_fixture', 'evidence': [pin],
              'work_state': 'COMPLETE', 'evidence_grade': 'BOUND', 'routes': [],
              'next_permitted_route': None, 'missing_fact': None} for k in WORK_DIMENSIONS}}
     path = c / 'scratch/auditor1/submission.json'
@@ -565,7 +566,15 @@ def test_primary_and_blind_review_to_landing(env, tmp_path):
     assert radar_case.land('focus')[0]['phase'] == 'LANDED'
     assert len(fake.assessments) == 3
     assert radar_case.read(c / 'reviewer/decision.json')['accepted_role'] == 'auditor1'
-    assert radar_case.read(c / 'land/patch.jsonl')['row']['causal_research'] == radar_case.read(c / 'auditor1/record.json')
+    patch = radar_case.read(c / 'land/patch.jsonl')
+    accepted = patch['row']['causal_research']
+    assert accepted == radar_case.read(c / 'auditor1/record.json')
+    archive = radar_case.radar_dossier
+    bundle = patch['source_bundle']
+    assert archive.unpack(accepted, bundle) == {pin['sha256']: Path(pin['path']).read_bytes()}
+    assert {claim['dimension'] for claim in bundle['claims']} == set(WORK_DIMENSIONS) | {'review'}
+    reviewer = next(v for v in fake.assessments.values() if v['metadata']['role'] == 'reviewer')
+    assert reviewer['metadata']['reviewed_manifest_sha256'] == archive.fingerprint(archive.manifest_of(bundle))
 
 
 def test_material_disagreement_cannot_use_the_direct_path(env, tmp_path):
@@ -699,3 +708,49 @@ def test_neutral_packet_preserves_the_issuer_and_distributor_records(tmp_path):
     entries = radar_case.read(folder / "SOURCES.json")["sources"]
     assert [radar_case.read(folder / e["file"]) for e in entries] == [
         {"description": "Original claim"}, {"replacedBy": ["CVE-2025-10001"]}, {"description": "Original claim"}]
+
+
+def test_next_prefers_priority_and_resumes_without_a_second_claim(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    ledger = tmp_path / 'ledger.jsonl'
+    ledger.write_text(''.join(json.dumps(v['row']) + '\n' for v in fake.rows.values()))
+    out = tmp_path / 'series'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    (out / 'priority.txt').write_text('alias-b\nalias-a\n')
+    first = radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    assert first['class_id'] == 'alias-b'
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False) == first
+    assert fake.calls.count('get') == 1
+    (radar_case.run_dir(first['run']) / 'STOP').write_text('Operating stop')
+    other = radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    assert other['class_id'] == 'alias-a'
+    assert fake.calls.count('get') == 2
+
+
+def test_agreed_researched_gap_can_land_without_a_positive_or_negative_verdict(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    value = blocked('alias-a')
+    value.update(ai_on_bic=None, fix_ai_marker={'state': 'UNKNOWN'})
+    c, pin = focused_pair(tmp_path, value)
+    draft = radar_case.read(c / 'auditor1/submission.json')
+    question = value['remaining_gap']
+    draft['research']['ai'].update(evidence_grade='UNRESOLVED', missing_fact=question, routes=[{
+        'id': 'upstream', 'question': question, 'source': 'Maintainer record',
+        'evidence_type': 'release record', 'status': 'UNAVAILABLE',
+        'observation': 'The maintainer record identifies no public fix object.', 'evidence': [pin]}])
+    src = c / 'scratch/auditor1/submission.json'
+    radar_case.write(src, draft)
+    radar_case.radar_submission.render(c / 'auditor1', src)
+    facts = radar_case.read(c / 'factcheck/facts.json')
+    facts.update(missing_fact=question)
+    radar_case.write(c / 'factcheck/facts.json', facts)
+    assert radar_case.seal('focus', '001')['phase'] == 'CHECKED'
+    radar_case.prompt('focus', '001', 'reviewer', 'model-a')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': 'Both readings lack the public fix object.',
+                    'evidence': [pin], 'reviewed_dimensions': list(RESEARCH_FIELDS)})
+    state = radar_case.land('focus')[0]
+    row = fake.rows['alias-a']['row']
+    assert state['status'] == row['status'] == 'BLOCKED'
+    assert radar_pass.review_state(c, radar_case.read(c / 'case.json'), state, row) == 'VERIFIED_BLOCKED'

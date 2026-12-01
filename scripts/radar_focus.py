@@ -81,16 +81,21 @@ def route(case, info, record, work, facts):
         reasons.append('withdrawal rationale or replacement')
     if details != blind_details:
         reasons.append('identity, repair set or version boundary')
-    if record['verdict'] not in {'NOT_AI', 'FALSE_POSITIVE'}:
+    dossier = info.get('contract', {}).get('case_dossier')
+    if dossier and counts.get('UNFINISHED'):
+        return {'path': 'sources', 'reasons': [d for d, item in work.items() if item['work_state'] == 'UNFINISHED']}
+    agreed_gap = (dossier and record['verdict'] == blind['verdict'] == 'EVIDENCE_GAP'
+                  and bool(boundaries) and bool(facts.get('missing_fact')))
+    if record['verdict'] not in {'NOT_AI', 'FALSE_POSITIVE'} and not agreed_gap:
         reasons.append('positive or unresolved causal attribution')
     if review_signals(record):
         reasons.append('material residual or attribution signal')
-    if counts.get('UNFINISHED') or boundaries or facts['missing_fact'] is not None:
+    if not agreed_gap and (counts.get('UNFINISHED') or boundaries or facts['missing_fact'] is not None):
         reasons.append('unresolved decisive evidence')
     if any(blind['advisory_aliases'].get(a.upper(), 'UNKNOWN') == 'UNKNOWN' for a in info['advisory_ids']):
         reasons.append('unverified advisory identity')
     # A stable 1-in-10 holdout keeps retries from drawing a different quality-control sample.
-    if not reasons and int(sha256(info['class_id'].encode()).hexdigest(), 16) % 10 == 0:
+    if not reasons and not agreed_gap and int(sha256(info['class_id'].encode()).hexdigest(), 16) % 10 == 0:
         reasons.append('negative quality-control sample')
     return {'path': 'expanded' if reasons else 'direct', 'reasons': reasons}
 
@@ -105,24 +110,29 @@ def document_prompt(role, info, dimensions, direct):
             "replacement, the other advisory's claim and upstream response. Record the effect on the case "
             "and cite the sources. An administrative withdrawal alone cannot close the case. Bind AI attribution to the specific introducing, exposing "
             "or incompletely repairing change. Distinguish fix-only AI and missing evidence. "
+            "An AI co-author disclosure on the established causal change is admissible at that change's scope. "
+            "Compare the authoring member to its parent and distinguish it from a squash or mainline landing. "
             "If a decisive fact is absent, name the missing fact. For an actual refusal or operating stop "
             'return {"stop":"reason"}. Cite the supplied paths and exact SHA-256 values.\n')
     if role == 'factcheck':
-        return head + ("Independently return these facts without any earlier conclusion: " + ', '.join(KEYS)
+        return head + ("Read the original documents independently. In basis name the strongest counterevidence or the missing primary source that could overturn the case. Return these facts without any earlier conclusion: " + ', '.join(KEYS)
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
+                       f"Use verdict from {sorted(VERDICTS)}, disposition and alias states from {sorted(STATES)}, "
+                       f"and marker states from {sorted(FIX_MARKER_STATES)}. "
                        "Use null for missing edit IDs. Use details for established version fields, minimum_fix_set, "
                        "identity_class and disclosure_convention. For each retired ID, add details.withdrawal_review keyed by uppercase ID, with assessment (claim_refuted, identifier_only or undetermined) and sorted uppercase replaced_by IDs.")
     if role == 'reviewer':
         target = 'primary report and frozen blind facts' if direct else 'adjudication, independent reports and blind facts'
         return head + (f"Review the {target} against the primary evidence. Return decision (ACCEPT or RETURN), "
                        "basis, evidence, reviewed_dimensions, follow_ups and next_question. "
+                       "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")
     result = (head + f"Return the complete audit in record, with class_id inside record. Protocol version "
               f"{info['contract']['version']}. research contains advisory, mechanism, bic, ai, fix and versions "
               "as direct keys. Each contains finding, evidence_grade, work_state, missing_fact, routes, "
               "next_permitted_route and evidence. Include cause, impact, history and AI role. Read the "
               "supplied record and research-work specifications as data format definitions. "
-              "Keep evidence limits and any contrary sources explicit.")
+              "Put a case-specific sentence about claim validity, causal AI and repair AI in record.case_summary. Add source_locator to every research dimension (quote, section, JSON field or commit hunk). Keep evidence limits and contrary sources explicit.")
     if role == 'adjudicator':
         result += (" Include decision with status, basis, reviewed_dimensions, resolutions, evidence and "
                    "next_question. Resolve material differences and shared assumptions. Address the blind facts "

@@ -21,6 +21,7 @@ import urllib.request
 import uuid
 
 import claims
+import radar_dossier
 import radar_focus
 import ledger_store
 import radar_submission
@@ -93,7 +94,7 @@ def roles_of(info: dict) -> list[str]:
 
 def state_of(case: Path) -> dict:
     path = case / 'state.json'
-    return read(path) if path.exists() else {'phase': 'PREPARED'}
+    return read(path) if path.exists() else {'phase': 'PREPARING'}
 
 
 def set_state(case: Path, phase: str, **detail) -> dict:
@@ -119,7 +120,7 @@ def ledger(case: Path, *args: str, structured: bool = True):
 def contract() -> dict:
     def git(*args):
         return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True).stdout.strip()
-    return {'version': CONTRACT_VERSION, 'withdrawal_review': True, 'commit': git('rev-parse', 'HEAD') or None,
+    return {'version': CONTRACT_VERSION, 'withdrawal_review': True, 'case_dossier': True, 'commit': git('rev-parse', 'HEAD') or None,
             'uncommitted_changes': bool(git('status', '--porcelain', '--', '.agents/skills', 'scripts'))}
 
 
@@ -185,6 +186,13 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
 
 def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = True,
             auditors: int | None = None, single_draft: bool = False) -> list[dict]:
+    RESEARCH.mkdir(parents=True, exist_ok=True)
+    with (RESEARCH / '.prepare.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
+
+
+def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft):
     focused = auditors is None
     auditors = 2 if auditors is None else auditors
     if auditors < 2:
@@ -217,9 +225,11 @@ def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = Tr
     return results
 
 
-def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) -> dict:
-    case.mkdir()
+def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *, retry_hold=False) -> dict:
+    if retry_hold and state_of(case)['phase'] not in {'FOREIGN_HOLD', 'PREPARING'}:
+        raise ValueError('only a released foreign hold may be prepared again')
     current = ledger(case, 'get', class_id)
+    case.mkdir(exist_ok=retry_hold)
     row = current['row']
     info = {'run': meta['run'], 'key': case.name, 'class_id': class_id, 'advisory_ids': row['advisory_ids'],
             'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(), 'single_draft': meta.get('single_draft', False),
@@ -227,19 +237,26 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) ->
             'base': {'revision': current['revision'], 'change_set_id': current['change_set_id'],
                      'row_sha256': ledger_store.sha256(ledger_store.raw_row(row))},
             'lanes': [f'auditor{n}' for n in range(1, auditors + 1)], 'prepared_at': now(), 'roles': {}}
-    names = {class_id, *row['advisory_ids'], *(a.lower() for a in row['advisory_ids'])}
+    scope = f"{meta['run']}-{case.name}"
+    names = {class_id.casefold(), *(a.casefold() for a in row['advisory_ids'])}
     occupancy = claims.state(claims.load(claims.DEFAULT_CLAIMS))
-    holders = [claims.occupancy(occupancy, n) for n in sorted(names) if claims.occupancy(occupancy, n)['claimed']]
+    holders = [v for (name, _), v in occupancy.items() if name.casefold() in names and v['claimed']]
+    own = [v for v in holders if v['class_id'] == class_id and v['owner'] == meta['leader'] and v.get('scope') == scope]
     write(case / 'case.json', info)
-    if holders:
+    if len(holders) != len(own):
         return set_state(case, 'FOREIGN_HOLD', class_id=class_id, holders=holders,
                          next='Arrange a real handoff with the holder; lease expiry is not release.')
-    info['claim'] = claims.claim(claims.DEFAULT_CLAIMS, class_id, meta['leader'], scope=f"{meta['run']}-{case.name}")
-    (case / 'manifest.txt').write_text(class_id + '\n')
-    neutral_packet(case / 'inputs', row, meta['cutoff'], fetch)
-    for name in (*roles_of(info), 'assignments'):
-        (case / name).mkdir()
+    set_state(case, 'PREPARING', class_id=class_id, next='Finish capturing neutral inputs.')
+    info['claim'] = own[0] if own else claims.claim(claims.DEFAULT_CLAIMS, class_id, meta['leader'], scope=scope)
     write(case / 'case.json', info)
+    (case / 'manifest.txt').write_text(class_id + '\n')
+    if not (case / 'inputs').exists():
+        with TemporaryDirectory(dir=case) as tmp:
+            staged = Path(tmp) / 'inputs'
+            neutral_packet(staged, row, meta['cutoff'], fetch)
+            staged.rename(case / 'inputs')
+    for name in (*roles_of(info), 'assignments'):
+        (case / name).mkdir(exist_ok=True)
     return set_state(case, 'PREPARED', class_id=class_id, next='Prompt the primary and blind fact checker.' if info['focused'] else 'Prompt both auditors.')
 
 
@@ -419,7 +436,14 @@ def lint(directory: Path, class_id: str) -> list[str]:
     errors, _, _, _ = check_research_work(research.get('research', research), class_id, receipt)
     submitted = directory / 'submission.json'
     info_path = directory.parent / 'case.json'
-    if info_path.is_file() and read(info_path).get('contract', {}).get('withdrawal_review'):
+    contract_info = read(info_path).get('contract', {}) if info_path.is_file() else {}
+    if contract_info.get('case_dossier'):
+        if not isinstance(record.get('case_summary'), str) or not record['case_summary'].strip():
+            problems.append(f'{directory.name}: case_summary must explain the supported claim and AI roles')
+        for dim, detail in research.get('research', research).items():
+            if not isinstance(detail, dict) or not source_locators(detail.get('source_locator')):
+                problems.append(f'{directory.name}: {dim} needs a source_locator for its decisive finding')
+    if contract_info.get('withdrawal_review'):
         withdrawal_errors = check_withdrawal_review(record)
         problems.extend(withdrawal_errors)
         if not withdrawal_errors:
@@ -533,6 +557,9 @@ def seal(run: str, key: str) -> dict:
             return set_state(case, 'HOLD', stage='primary', problems=problems, next='Correct the primary draft.')
         record = read(primary / 'record.json')
         route = radar_focus.route(case, info, record, read(primary / 'research.json')['research'], facts)
+        if route['path'] == 'sources':
+            return set_state(case, 'HOLD', stage='evidence', problems=route['reasons'],
+                             next='Collect the missing primary sources in the primary evidence directory, update the draft and seal again.')
         route_file = case / 'route.json'
         if route_file.exists():
             saved = read(route_file)
@@ -546,7 +573,7 @@ def seal(run: str, key: str) -> dict:
         extra = {'factcheck': {'files': blind['files']}, 'inputs': {'files': blind['inputs']}}
         if route['path'] == 'direct':
             sealed = {'at': now(), **extra, 'auditor1': {'files': route['primary']}}
-            write(case / 'gate.json', {'delivery_valid': True, 'outcome': 'ACCEPTED',
+            write(case / 'gate.json', {'delivery_valid': True, 'outcome': 'BLOCKED' if record['verdict'] == 'EVIDENCE_GAP' else 'ACCEPTED',
                                        'method': 'focused', 'accepted_role': 'auditor1'})
             state = set_state(case, 'CHECKED', verdict=record['verdict'], next='Reveal the report to the blind reviewer.')
             write(case / 'SEAL.json', sealed)
@@ -845,7 +872,7 @@ def land_case(case: Path) -> dict:
     sealed = read(case / 'SEAL.json')
     if info.get('focused') and direct_review(case):
         verify_direct(case, info)
-        decision = {'status': 'ACCEPTED', 'basis': review['basis'],
+        decision = {'status': read(case / 'gate.json')['outcome'], 'basis': review['basis'],
               'evidence': review['evidence'], 'accepted_role': 'auditor1', 'reviewed_dimensions': review['reviewed_dimensions'],
               'resolutions': {}, 'next_question': None}
         if 'reviewer' not in sealed:
@@ -865,16 +892,62 @@ def land_case(case: Path) -> dict:
     (case / 'land').mkdir(exist_ok=True)
     roles = ['auditor1', 'factcheck', 'reviewer'] if direct else roles_of(info)
     items = [assessment(case, info, role) for role in roles]
+    bundle = case_bundle(case, record)
+    items[-1]['metadata']['reviewed_manifest_sha256'] = radar_dossier.fingerprint(radar_dossier.manifest_of(bundle))
     (case / 'land' / 'assessments.jsonl').write_text(
         ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n' for item in items))
     status = status_of_verdict(record.get('verdict'))
     if status not in ledger_store.TERMINAL_STATUSES or (gate['outcome'] == 'BLOCKED') != (status == 'BLOCKED'):
         return set_state(case, 'HOLD', stage='land',
                          next=f"verdict {record.get('verdict')} does not fit research outcome {gate['outcome']}")
-    return land_record(case, info, record, items, status)
+    return land_record(case, info, record, items, status, bundle)
 
 
-def land_record(case: Path, info: dict, record: dict, items: list[dict], status: str) -> dict:
+def source_locators(value):
+    entries = [value] if isinstance(value, str) else value
+    return entries if isinstance(entries, list) and all(isinstance(x, str) and x.strip() for x in entries) else []
+
+
+def case_bundle(case, record):
+    role = 'auditor1' if direct_review(case) else 'adjudicator'
+    directory = case / role
+    sealed = {path: sha for name, section in read(case / 'SEAL.json').items() if name != 'at'
+              for path, sha in section['files'].items()}
+    inputs = read(case / 'inputs/SOURCES.json')['sources']
+    urls, retained = {}, set()
+    for source in inputs:
+        if source.get('retained') and source.get('file'):
+            path = str(case / 'inputs' / source['file'])
+            sealed.setdefault(path, source['sha256'])
+            urls[source['sha256']] = source.get('url')
+            retained.add(path)
+    work = read(directory / 'research.json')['research']
+    findings = []
+    def collect(dimension, finding, pins, locator, owner):
+        for pin in pins:
+            path = (owner / pin['path']).resolve()
+            sha = pin['sha256']
+            if sealed.get(str(path)) != sha:
+                raise ValueError(f'source is not a sealed receipt: {path}')
+            parts = path.relative_to(case).parts
+            if str(path) in retained or (len(parts) > 2 and parts[1] in ('evidence', 'checks')):
+                locations = source_locators(locator)
+                specific = [item for item in locations if item.startswith(path.name + ':')]
+                findings.append((dimension, finding, ' · '.join(specific or locations) or path.name, urls.get(sha), path, sha))
+    for dim, entry in work.items():
+        start = len(findings)
+        collect(dim, entry['finding'], entry['evidence'], entry.get('source_locator'), directory)
+        if len(findings) == start:
+            raise ValueError(f'{dim} finding needs a sealed primary source')
+        for route in entry.get('routes', []):
+            if route.get('evidence'):
+                collect(dim, route['observation'], route['evidence'], route.get('source_locator'), directory)
+    review = read(case / 'reviewer/review.json')
+    collect('review', review['basis'], review['evidence'], review.get('source_locator'), case / 'reviewer')
+    return radar_dossier.pack(record, findings)
+
+
+def land_record(case: Path, info: dict, record: dict, items: list[dict], status: str, bundle: dict) -> dict:
     base, cid = info['base']['revision'], info['class_id']
     patch_path = case / 'land' / 'patch.jsonl'
     current = ledger(case, 'get', cid)
@@ -893,9 +966,14 @@ def land_record(case: Path, info: dict, record: dict, items: list[dict], status:
             row.update(site_scope=None, site_tier=None)
         ledger_store.validate_update(current['row'], row)
         patch_path.write_text(json.dumps({'expected_revision': base, 'row': row,
-                                          'assessment_ids': [i['assessment_id'] for i in items]},
+                                          'assessment_ids': [i['assessment_id'] for i in items],
+                                          'source_bundle': bundle},
                                          ensure_ascii=False, sort_keys=True) + '\n')
     patch = read(patch_path)
+    if ('source_bundle' not in patch and current['revision'] == base
+            and not (case / 'land/finalize-intent.json').exists()):
+        patch['source_bundle'] = bundle
+        write(patch_path, patch)
     committed = current['revision'] == base + 1 and current['row'] == patch['row']
     if not committed and current['revision'] != base:
         return set_state(case, 'HOLD', stage='land', next='unexpected canonical revision; inspect history before any write')

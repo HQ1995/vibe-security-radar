@@ -58,10 +58,27 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
   the row's own objects resolve - `alias-4caa00e9` (CVE-2026-1739) has advisory, product and
   repair objects in `free5gc/pcf` while its introducer resolves only in `free5gc/free5gc`.
 - `finalize` lands research: `expected_revision`, supporting `assessment_ids` and a
-  terminal `causal_research`. Direct finalization of an AI or false-positive verdict checks the current research protocol, keyed advisory and strict record gates. `apply` lands maintenance (identity repairs, migrations) with
+  terminal `causal_research`. Every terminal finalization checks the same current protocol,
+  identity, strict record and attribution gates, including negative and unresolved cases.
+  The patch carries a `source_bundle` covering the six research dimensions and the source
+  review. A supporting `REVIEW_ACCEPT` assessment at the base revision pins the fingerprint
+  of its manifest (the accepted record digest and evidence claims). `apply` lands maintenance (identity repairs, migrations) with
   an actor and description. New terminal verdicts and changes to accepted research require
   `finalize`. Maintenance checks revisions, attaches assessments when given, and both
   paths run the envelope gate. Assessments and row versions are append-only.
+
+## Reopen a case by identifier
+
+Run `python3 scripts/ledger_store.py dossier <CVE, GHSA or class ID> --out <new directory>`.
+The directory includes the accepted row and revision, a readable CASE.md, locations for
+decisive passages, and hash-named original files. Run `sha256sum -c SHA256SUMS` inside it
+to verify the bytes offline. Older cases can be viewed without `--out`; an absent archive
+is reported explicitly. A maintenance-only revision may reuse an archive with exactly the
+same accepted record fingerprint. Backfill with `archive-sources ID --revision N --bundle FILE`
+from previously cited evidence, or use `--sealed-case CASE_DIRECTORY` to verify the original
+sealed findings against their immutable ledger assessments before archiving. Backfill preserves the verdict. Source blobs are private
+and deduplicated in Neon; the public JSONL and the history export do not include their bytes.
+Use a database backup or export individual dossiers to preserve the source archive.
 
 ## Published cases
 

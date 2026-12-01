@@ -162,8 +162,7 @@ def test_foreign_expired_legacy_claim_blocks_ledger_before_database(tmp_path, mo
     patch = tmp_path / "patch.jsonl"
     patch.write_text(json.dumps({
         "expected_revision": 1, "assessment_ids": ["as-1"],
-        "row": {"class_id": "a", "status": "NOT_AI", "advisory_ids": ["X"],
-                "causal_research": {"verdict": "NOT_AI"}},
+        "row": {"class_id": "a", "status": "PARTIALLY_ANALYZED", "advisory_ids": ["X"]},
     }) + "\n")
     with pytest.raises(SystemExit, match="claims block this write"):
         ledger_store.apply_updates(patch, "leader", "test", require_assessments=True)

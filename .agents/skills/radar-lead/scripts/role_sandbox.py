@@ -85,7 +85,7 @@ def command(runtime, scratch, out, executable):
         if (binary.parent / name).is_file():
             readonly(binary.parent / name, "/opt/radar/" + name)
     for module in ("radar_case", "radar_submission", "audit_envelope", "audit_record_gates",
-                   "audit_reduction_gate", "radar_focus", "compare_slots", "claims", "ledger_store"):
+                   "audit_reduction_gate", "radar_focus", "radar_dossier", "compare_slots", "claims", "ledger_store"):
         readonly(REPO / "scripts" / (module + ".py"))
     for path in (REPO / ".agents/skills", REPO / ".venv",
                  REPO / ".ai-slop/state/repos", REPO / "AGENTS.md"):

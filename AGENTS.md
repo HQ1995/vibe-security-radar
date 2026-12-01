@@ -9,6 +9,10 @@ The skills run in a local Codex or Claude Code session: the leader starts every 
 fresh session on one of the project's preferred models (`.agents/skills/radar-lead/models.json`). Work through the skill for your role; each one says
 which of its references to read when.
 
+When the operator asks to continue reviewing, run `.venv/bin/python scripts/radar_pass.py next`
+and follow the returned case through the radar-lead workflow. To reopen its accepted findings
+and original evidence, use `.venv/bin/python scripts/ledger_store.py dossier ID --out DIRECTORY`.
+
 | Skill | Role |
 | --- | --- |
 | [radar-lead](.agents/skills/radar-lead/SKILL.md) | Select cases, start the other roles as subagents, seal, check and land with `scripts/radar_case.py`, publish |
