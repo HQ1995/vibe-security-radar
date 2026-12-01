@@ -124,12 +124,13 @@ def contract() -> dict:
             'uncommitted_changes': bool(git('status', '--porcelain', '--', '.agents/skills', 'scripts'))}
 
 
-def fetch_advisory(advisory_id: str, path: Path, *, issuer=False) -> dict:
+def fetch_advisory(advisory_id: str, path: Path, *, issuer=False, repo=None) -> dict:
     upper = advisory_id.upper()
     if upper.startswith('GHSA-'):
-        url = 'https://api.github.com/advisories/' + advisory_id
+        url = (f'https://api.github.com/repos/{repo}/security-advisories/{advisory_id}' if repo
+               else 'https://api.github.com/advisories/' + advisory_id)
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': GITHUB_API_VERSION}
-        if os.environ.get('GITHUB_TOKEN'):
+        if not repo and os.environ.get('GITHUB_TOKEN'):
             headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
         pause = 0.3
     elif upper.startswith('CVE-') and issuer:
@@ -159,8 +160,16 @@ def fetch_advisory(advisory_id: str, path: Path, *, issuer=False) -> dict:
     except (urllib.error.URLError, OSError) as exc:
         return {'retained': False, 'url': url, 'started_at': started, 'error': str(exc)}
     path.write_bytes(body)
-    return {'retained': status == 200, 'url': url, 'status': status, 'file': path.name,
-            'sha256': digest(path), 'started_at': started, 'captured_at': now()}
+    result = {'retained': status == 200, 'url': url, 'status': status, 'file': path.name,
+              'sha256': digest(path), 'started_at': started, 'captured_at': now()}
+    if repo and result['retained']:
+        try:
+            advisory = read(path)
+            if (str(advisory.get('ghsa_id')).upper() != upper or advisory.get('state') != 'published'):
+                raise ValueError('response does not identify the requested published advisory')
+        except ValueError as exc:
+            result.update(retained=False, error=str(exc))
+    return result
 
 
 def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
@@ -173,6 +182,11 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
         if fetch and advisory.upper().startswith('CVE-'):
             cna = fetch(advisory, dest / f'{number:02d}-{advisory}-CNA.json', issuer=True)
             sources.append({'id': advisory, **cna})
+        elif (fetch and advisory.upper().startswith('GHSA-') and entry.get('status') == 404
+              and re.fullmatch(r'[A-Za-z0-9-]+/[\w.-]+', row.get('repo') or '', re.ASCII)
+              and row['repo'].split('/')[1] not in {'.', '..'}):
+            maintainer = fetch(advisory, dest / f'{number:02d}-{advisory}-repository.json', repo=row['repo'])
+            sources.append({'id': advisory, **maintainer})
     write(dest / 'SOURCES.json', {'cutoff': cutoff, 'sources': sources})
     (dest / 'README.md').write_text(
         f"# Case {row['class_id']}\n\n"
@@ -214,29 +228,37 @@ def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
         raise ValueError('start a new run to try single-draft delivery')
     if meta['leader'] != leader:
         raise ValueError('a run keeps its leader')
-    known = {read(c / 'case.json')['class_id'] for c in cases(run)}
+    known = {read(c / 'case.json')['class_id']: c for c in cases(run)}
     results = []
     for class_id in [line.strip() for line in manifest.read_text().splitlines() if line.strip()]:
         if class_id in known:
+            directory = known[class_id]
+            if state_of(directory)['phase'] == 'PREPARING':
+                results.append(prepare_case(meta, directory, class_id, fetch_advisory if fetch else None,
+                                            len(lanes_of(read(directory / 'case.json'))), retry_hold=True))
             continue
-        known.add(class_id)
         key = f'{len(list(root.glob("[0-9][0-9][0-9]"))) + 1:03d}'
-        results.append(prepare_case(meta, root / key, class_id, fetch_advisory if fetch else None, auditors))
+        known[class_id] = root / key
+        results.append(prepare_case(meta, known[class_id], class_id, fetch_advisory if fetch else None, auditors))
     return results
 
 
 def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *, retry_hold=False) -> dict:
-    if retry_hold and state_of(case)['phase'] not in {'FOREIGN_HOLD', 'PREPARING'}:
-        raise ValueError('only a released foreign hold may be prepared again')
+    lanes = [f'auditor{n}' for n in range(1, auditors + 1)]
+    if retry_hold:
+        if read(case / 'case.json')['class_id'] != class_id or state_of(case)['phase'] not in {'FOREIGN_HOLD', 'PREPARING'}:
+            raise ValueError('only the same held or partially prepared case may be prepared again')
+    else:
+        case.mkdir()
+        write(case / 'case.json', {'class_id': class_id, 'lanes': lanes, 'roles': {}, 'key': case.name, 'run': meta['run']})
     current = ledger(case, 'get', class_id)
-    case.mkdir(exist_ok=retry_hold)
     row = current['row']
     info = {'run': meta['run'], 'key': case.name, 'class_id': class_id, 'advisory_ids': row['advisory_ids'],
             'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(), 'single_draft': meta.get('single_draft', False),
             'focused': meta.get('focused', False),
             'base': {'revision': current['revision'], 'change_set_id': current['change_set_id'],
                      'row_sha256': ledger_store.sha256(ledger_store.raw_row(row))},
-            'lanes': [f'auditor{n}' for n in range(1, auditors + 1)], 'prepared_at': now(), 'roles': {}}
+            'lanes': lanes, 'prepared_at': now(), 'roles': {}}
     scope = f"{meta['run']}-{case.name}"
     names = {class_id.casefold(), *(a.casefold() for a in row['advisory_ids'])}
     occupancy = claims.state(claims.load(claims.DEFAULT_CLAIMS))

@@ -44,6 +44,8 @@ events and status, stops loops and times out stalled sessions. A safety refusal 
 operating stop ends the run.
 
 For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
+If a global GHSA lookup returns 404, `prepare` also checks the public repository
+advisory when the ledger names a GitHub repository. Both receipts stay in the source index.
 Send the assignment, field definitions and primary evidence in a fresh request.
 Include the GHSA claim, identifiers, references and review type, and the CNA reason
 and `replacedBy` field. Follow replacement records and cited upstream statements

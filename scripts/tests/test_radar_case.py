@@ -631,6 +631,7 @@ def test_document_assignment_and_prose_operating_stop(env, tmp_path):
     c, _ = focused_pair(tmp_path)
     body = radar_case.prompt('focus', '001', 'factcheck', 'model-a', host='magpie-documents')
     assert 'leader owns all retrieval, file writes' in body and 'radar_git.py' not in body
+    assert 'Set class_id to the exact ledger ID alias-a' in body
     reply = tmp_path / 'reply.json'
     radar_case.write(reply, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message', 'content': [
         {'type': 'output_text', 'text': '# Handoff\n**Status: NOT DELIVERED. Operating stop: unavailable input.**'}]}]})
@@ -757,3 +758,76 @@ def test_agreed_researched_gap_can_land_without_a_positive_or_negative_verdict(e
     row = fake.rows['alias-a']['row']
     assert state['status'] == row['status'] == 'BLOCKED'
     assert radar_pass.review_state(c, radar_case.read(c / 'case.json'), state, row) == 'VERIFIED_BLOCKED'
+
+
+def test_prepare_retries_the_real_ledger_receipt_path(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(radar_case, 'RESEARCH', tmp_path / 'research')
+    monkeypatch.setattr(claims, 'DEFAULT_CLAIMS', tmp_path / 'claims.jsonl')
+    original_run = subprocess.run
+    reads = []
+    def run(argv, *args, **kwargs):
+        if not any(str(arg).endswith('ledger_store.py') for arg in argv):
+            return original_run(argv, *args, **kwargs)
+        reads.append(argv[-1])
+        if len(reads) == 1:
+            return subprocess.CompletedProcess(argv, 1, '', 'temporary read failure')
+        value = {'revision': 1, 'change_set_id': 'initial',
+                 'row': {'class_id': 'alias-a', 'advisory_ids': [IDS['alias-a']], 'status': 'UNANALYZED'}}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(value), '')
+    monkeypatch.setattr(subprocess, 'run', run)
+    manifest = tmp_path / 'manifest.txt'
+    manifest.write_text('alias-a\n')
+    args = ('source-run', manifest, 'leader', '2026-11-29T00:00:00Z')
+    with pytest.raises(ValueError, match='ledger get failed'):
+        radar_case.prepare(*args, fetch=False)
+    case = radar_case.case_dir('source-run', '001')
+    assert radar_case.state_of(case)['phase'] == 'PREPARING'
+    assert radar_case.prepare(*args, fetch=False)[0]['phase'] == 'PREPARED'
+    assert radar_case.cases('source-run') == [case]
+    assert reads == ['alias-a', 'alias-a']
+    assert sorted(p.name for p in (case / 'land/receipts').glob('*.json')) == ['000-get.json', '001-get.json']
+
+
+@pytest.mark.parametrize('returned_id,retained', [('GHSA-2222-3333-4444', True), ('GHSA-5555-6666-7777', False)])
+def test_global_404_keeps_receipt_and_checks_public_repository_advisory(tmp_path, monkeypatch, returned_id, retained):
+    import io
+    import urllib.error
+    target = 'GHSA-2222-3333-4444'
+    requests = []
+    class Opener:
+        def open(self, request, timeout):
+            requests.append(request)
+            if '/repos/' not in request.full_url:
+                raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, io.BytesIO(b'{}'))
+            response = io.BytesIO(json.dumps({'ghsa_id': returned_id, 'state': 'published'}).encode())
+            response.status = 200
+            return response
+    monkeypatch.setenv('GITHUB_TOKEN', 'fixture-only')
+    monkeypatch.setattr(radar_case.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(radar_case.urllib.request, 'build_opener', lambda *_: Opener())
+    dest = tmp_path / 'inputs'
+    radar_case.neutral_packet(dest, {'class_id': 'one', 'advisory_ids': [target], 'repo': 'Owner/Project'}, 'cutoff', radar_case.fetch_advisory)
+    sources = radar_case.read(dest / 'SOURCES.json')['sources']
+    assert [s['status'] for s in sources] == [404, 200]
+    assert [s['retained'] for s in sources] == [False, retained]
+    assert requests[-1].full_url.endswith('/repos/Owner/Project/security-advisories/' + target)
+    assert not requests[-1].has_header('Authorization')
+    assert all(digest(dest / s['file']) == s['sha256'] for s in sources)
+
+
+def test_compare_identity_vocabulary_before_freezing_blind_facts(env, tmp_path):
+    c, _ = focused_pair(tmp_path)
+    info = radar_case.read(c / 'case.json')
+    facts = radar_case.read(c / 'factcheck/facts.json')
+    facts['details'] = {'identity_class': 'CVE/GHSA alias pair'}
+    with pytest.raises(ValueError, match='blind identity_class'):
+        radar_case.radar_focus.validate_facts(c, info, facts)
+    facts['details'] = {'disclosure_convention': 'Github CNA'}
+    with pytest.raises(ValueError, match='blind disclosure_convention'):
+        radar_case.radar_focus.validate_facts(c, info, facts)
+    facts['details'] = {'identity_class': 'HUMAN_GH_NOREPLY'}
+    radar_case.radar_focus.validate_facts(c, info, facts)
+    compare = radar_case.radar_focus.comparable_details
+    assert compare({'identity_class': 'human-gh-noreply'}) == compare(facts['details'])
+    assert compare({'identity_class': 'PLACEHOLDER'}) != compare(facts['details'])
