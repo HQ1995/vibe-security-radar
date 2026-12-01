@@ -172,7 +172,8 @@ def next_case(out, ledger, leader, fetch=True):
     rank = {cid: i for i, cid in enumerate(priority)}
     if set(rank) - {cid for _, cid, *_ in records}:
         raise ValueError("priority list contains a case outside this pass")
-    records.sort(key=lambda item: (item[3] is None, rank.get(item[1], len(rank))))
+    ready = {"REVIEW_ACCEPTED": 0, "RESEARCH_BLOCKED": 0, "CHECKED": 1, "SEALED": 1}
+    records.sort(key=lambda item: (item[3] is None, ready.get(item[2], 2), rank.get(item[1], len(rank))))
     for run, cid, phase, directory, row in records:
         root = case.run_dir(run)
         if not row or phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "STOPPED"} or (root / "STOP").exists():
@@ -199,6 +200,11 @@ def next_case(out, ledger, leader, fetch=True):
         if state["phase"] == "FOREIGN_HOLD":
             continue
         record = row.get("causal_research") or {}
+        action = state.get("next") or "Start the primary and the independent blind fact check."
+        if phase == "NEEDS_RECHECK":
+            action = "Reconcile the changed ledger revision with its source review."
+        elif phase in {"REVIEW_ACCEPTED", "RESEARCH_BLOCKED"}:
+            action = "Land the existing source-reviewed record and verify its ledger readback."
         pending = []
         if state.get("stage") == "evidence":
             work = case.read(directory / "auditor1/research.json")["research"]
@@ -209,8 +215,7 @@ def next_case(out, ledger, leader, fetch=True):
                         pending.append({"dimension": dimension, "question": route["question"], "source": route["source"]})
         return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
                 "phase": phase if phase == "NEEDS_RECHECK" else state["phase"],
-                "next": ("Reconcile the changed ledger revision with its source review." if phase == "NEEDS_RECHECK"
-                         else state.get("next") or "Start the primary and the independent blind fact check."),
+                "next": action,
                 "last_accepted_conclusion": case.radar_dossier.conclusion(record),
                 "open_question": state.get("next_question") or (pending[0]["question"] if pending else record.get("remaining_gap")),
                 **({"next_sources": pending} if pending else {}),

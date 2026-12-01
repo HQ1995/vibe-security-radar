@@ -865,3 +865,25 @@ def test_document_import_preserves_authored_judgments_and_rejects_ambiguous_iden
             radar_case.document_submission({'record': {**raw['record'], **invalid}}, info)
     with pytest.raises(ValueError, match='two research sidecars'):
         radar_case.document_submission({**raw, 'research': {}}, info)
+
+
+@pytest.mark.parametrize('review_state', ['SEALED', 'CHECKED', 'REVIEW_ACCEPTED', 'RESEARCH_BLOCKED'])
+def test_next_finishes_ready_reviews_before_collecting_more_sources(env, tmp_path, monkeypatch, review_state):
+    import radar_pass
+    fake, prepare = env
+    prepare('alias-a', 'alias-b')
+    a, b = radar_case.cases('pilot')
+    radar_case.set_state(a, 'HOLD', next='Gather the remaining public source.')
+    phase = 'CHECKED' if review_state in ('REVIEW_ACCEPTED', 'RESEARCH_BLOCKED') else review_state
+    radar_case.set_state(b, phase, next='Prompt the next assigned reviewer.')
+    out = tmp_path / 'pass'
+    out.mkdir()
+    radar_case.write(out / 'pass.json', {})
+    (out / 'priority.txt').write_text('alias-a\n')
+    rows = [('pilot', 'alias-a', 'HOLD', a, fake.rows['alias-a']['row']),
+            ('pilot', 'alias-b', review_state, b, fake.rows['alias-b']['row'])]
+    monkeypatch.setattr(radar_pass, 'pass_cases', lambda *_: rows)
+    selection = radar_pass.next_case(out, tmp_path / 'snapshot', 'leader', fetch=False)
+    assert selection['class_id'] == 'alias-b'
+    assert ('Land the existing' in selection['next']) == (review_state in ('REVIEW_ACCEPTED', 'RESEARCH_BLOCKED'))
+    assert radar_case.state_of(a)['phase'] == 'HOLD'
