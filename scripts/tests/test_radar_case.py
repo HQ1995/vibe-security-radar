@@ -645,3 +645,17 @@ def test_focused_negatives_have_a_repeatable_full_audit_sample(env, tmp_path):
     result = radar_case.radar_focus.route(c, info, value, work, facts)
     assert result == {'path': 'expanded', 'reasons': ['negative quality-control sample']}
     assert radar_case.radar_focus.route(c, info, value, work, facts) == result
+
+
+def test_return_after_full_adjudication_keeps_the_prior_direct_review(env):
+    _, prepare = env
+    prepare('alias-a')
+    case = checked('001', record('alias-a'))
+    first = case / 'reviewer-v1'
+    first.mkdir()
+    (first / 'review.json').write_text('original direct review')
+    review(case, 'RETURN')
+    assert radar_case.land('pilot')[0]['phase'] == 'RETURNED'
+    assert radar_case.reopen('pilot', '001')['reopened'] == 2
+    assert (first / 'review.json').read_text() == 'original direct review'
+    assert (case / 'reviewer-v2/review.json').is_file()

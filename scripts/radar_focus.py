@@ -85,7 +85,7 @@ def route(case, info, record, work, facts):
     if any(blind['advisory_aliases'].get(a.upper(), 'UNKNOWN') == 'UNKNOWN' for a in info['advisory_ids']):
         reasons.append('unverified advisory identity')
     # A stable 1-in-10 holdout keeps retries from drawing a different quality-control sample.
-    if int(sha256(info['class_id'].encode()).hexdigest(), 16) % 10 == 0:
+    if not reasons and int(sha256(info['class_id'].encode()).hexdigest(), 16) % 10 == 0:
         reasons.append('negative quality-control sample')
     return {'path': 'expanded' if reasons else 'direct', 'reasons': reasons}
 

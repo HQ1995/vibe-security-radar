@@ -269,8 +269,11 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
             raise ValueError('blind answer is frozen')
     group = ('primary' if method and role == 'auditor1' else 'auditor' if role == 'factcheck' else kind)
     allowed = roster()[group]
-    if method and role == 'reviewer' and route.get('path') == 'direct':
-        allowed = [info['roles']['factcheck']['model']]
+    if method and role == 'reviewer':
+        if route.get('path') == 'direct':
+            allowed = [info['roles']['factcheck']['model']]
+        elif (case / 'reviewer-v1/review.json').exists() and 'source reviewer returned the primary report' in route.get('reasons', []):
+            allowed = [*allowed, info['roles']['factcheck']['model']]
     if model not in allowed:
         raise ValueError(f'{role} must use a model from models.json: {allowed}')
     taken = {info['roles'][lane]['model'] for lane in lanes if lane != role and lane in info['roles']}
@@ -641,7 +644,9 @@ def reopen(run: str, key: str) -> dict:
             or (case / 'land' / 'runs.json').exists() or (case / 'land' / 'patch.jsonl').exists()):
         raise ValueError('only a returned adjudication that has not started landing can be reopened')
     sealed.pop('reviewer', None)
-    version = len(list(case.glob('adjudicator-v*'))) + 1
+    archived_versions = [int(match.group(1)) for p in case.iterdir()
+                         if (match := re.fullmatch(r'(?:adjudicator|reviewer)-v(\d+)', p.name))]
+    version = max(archived_versions, default=0) + 1
     for name in ('adjudicator', 'reviewer'):
         (case / name).rename(case / f'{name}-v{version}')
     shutil.copytree(case / f'adjudicator-v{version}', case / 'adjudicator', copy_function=shutil.copyfile)

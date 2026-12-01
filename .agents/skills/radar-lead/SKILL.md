@@ -69,6 +69,7 @@ and landed cases against that population. Foreign claims remain on hold.
    the primary's full record. A RETURN moves to a full second report through `reopen`.
 4. At `EXPANDED`, prompt `auditor2` for an independent full report, then `seal`.
    At `SEALED`, prompt the sole adjudicator, run `check` and obtain source review.
+   The original blind reviewer can verify its returned question against the adjudication in a fresh session.
    A legacy run starts with its full auditor lanes and follows these same adjudication steps.
 
 Read `status`, not the subagents' work:
