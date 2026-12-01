@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from audit_record_gates import load_record
-from audit_reduction_gate import RESEARCH_CONTRACT
+from audit_reduction_gate import RESEARCH_CONTRACT, WORK_DIMENSIONS
 
 
 def encoded(obj):
@@ -26,6 +26,9 @@ def documents(draft, adjudicator):
                 or work["contract"] != RESEARCH_CONTRACT or not isinstance(work["research"], dict)):
             raise ValueError("research sidecar does not match the submitted record")
         work = work["research"]
+    missing = [dim for dim in WORK_DIMENSIONS if not isinstance(work.get(dim), dict) or "evidence" not in work[dim]]
+    if missing:
+        raise ValueError("provide finding-level evidence pins for research dimensions: " + ", ".join(missing))
     summary = [f"{record['class_id']} — {record['verdict']}"]
     report = [f"# {summary[0]}"]
     if record.get('case_summary'):

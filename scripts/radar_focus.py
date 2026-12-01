@@ -160,7 +160,9 @@ def document_prompt(role, info, dimensions, direct):
               f"advisory_ids={info['advisory_ids']} inside record. Protocol version "
               f"{info['contract']['version']}. research contains advisory, mechanism, bic, ai, fix and versions "
               "as direct keys. Each contains finding, evidence_grade, work_state, missing_fact, routes, "
-              "next_permitted_route and evidence. Include cause, impact, history and AI role. Read the "
+              "next_permitted_route and evidence. Put each finding's path/sha256 pins directly in its "
+              "research dimension even when the same source is also cited in a route or a resolution. "
+              "Include cause, impact, history and AI role. Read the "
               "supplied record and research-work specifications as data format definitions. "
               "Put a case-specific sentence about claim validity, causal AI and repair AI in record.case_summary. Add source_locator to every research dimension (quote, section, JSON field or commit hunk). Keep evidence limits and contrary sources explicit.")
     if role == 'adjudicator':
@@ -170,23 +172,43 @@ def document_prompt(role, info, dimensions, direct):
     return result
 
 
-def reply_object(response):
-    """A structured refusal or explicit stop in prose takes precedence over delivery."""
-    parts = [part for msg in response.get('output', []) if msg.get('type') == 'message'
-             for part in msg.get('content', [])]
-    for part in parts:
-        if part.get('type') == 'refusal':
-            return {'stop': part.get('refusal') or 'provider refusal'}
-    text = '\n'.join(p['text'] for p in parts if p.get('type') == 'output_text').strip()
+def _message_value(text):
+    text = text.strip()
     if text.startswith('```') and text.endswith('```') and '\n' in text:
         text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
     try:
-        value = load_record(text)
+        return load_record(text)
     except ValueError:
         stop = re.search(r'(?im)^[^\n]{0,100}?\b(operating stop|safety refusal)\b[^\n]*', text)
         if stop:
             return {'stop': stop.group().strip()}
-        raise ValueError('invalid document reply; inspect the retained original before retrying') from None
+        return None
+
+
+def reply_object(response):
+    """Keep provider progress outside the final record and honor stops in every phase."""
+    messages = [msg for msg in response.get('output', []) if msg.get('type') == 'message']
+    texts = []
+    finals = []
+    for msg in messages:
+        parts = msg.get('content', [])
+        for part in parts:
+            if part.get('type') == 'refusal':
+                return {'stop': part.get('refusal') or 'provider refusal'}
+        text = '\n'.join(p['text'] for p in parts if p.get('type') == 'output_text')
+        value = _message_value(text)
+        if value and value.get('stop'):
+            return value
+        texts.append(text)
+        if msg.get('phase') == 'final_answer':
+            finals.append(value)
+
+    if any(msg.get('phase') for msg in messages):
+        value = finals[0] if len(finals) == 1 else None
+    else:
+        value = _message_value('\n'.join(texts))
+    if value is None:
+        raise ValueError('invalid document reply; inspect the retained original before retrying')
     if response.get('status') != 'completed' and not value.get('stop'):
         raise ValueError('incomplete provider reply; inspect the original')
     return value

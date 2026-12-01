@@ -887,3 +887,34 @@ def test_next_finishes_ready_reviews_before_collecting_more_sources(env, tmp_pat
     assert selection['class_id'] == 'alias-b'
     assert ('Land the existing' in selection['next']) == (review_state in ('REVIEW_ACCEPTED', 'RESEARCH_BLOCKED'))
     assert radar_case.state_of(a)['phase'] == 'HOLD'
+
+
+def test_render_reports_every_missing_finding_pin_even_with_route_citations(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    draft = radar_case.read(c / 'auditor1/submission.json')
+    for dim in ('ai', 'fix'):
+        del draft['research'][dim]['evidence']
+        draft['research'][dim]['routes'] = [{'evidence': [pin]}]
+    with pytest.raises(ValueError, match='finding-level evidence pins.*ai, fix'):
+        radar_case.radar_submission.documents(draft, False)
+
+
+def test_document_delivery_separates_progress_and_preserves_stops():
+    parse = radar_case.radar_focus.reply_object
+
+    def message(phase, text):
+        return {'type': 'message', 'phase': phase, 'content': [{'type': 'output_text', 'text': text}]}
+
+    progress = message('commentary', 'Checking the original sources.')
+    final = message('final_answer', '{"return":"The original source is missing."}')
+    response = {'status': 'completed', 'output': [progress, final]}
+    assert parse(response) == {'return': 'The original source is missing.'}
+    for msgs in ([progress], [progress, final, final], [progress, message('final_answer', 'No record')]):
+        with pytest.raises(ValueError, match='invalid document reply'):
+            parse({**response, 'output': msgs})
+    with pytest.raises(ValueError, match='incomplete'):
+        parse({**response, 'status': 'incomplete'})
+    for warning in (message('commentary', '{"stop":"source access stopped"}'),
+                    message('commentary', 'Operating stop: source access stopped.'),
+                    {'type': 'message', 'phase': 'commentary', 'content': [{'type': 'refusal', 'refusal': 'refused'}]}):
+        assert parse({**response, 'output': [warning, final]})['stop']
