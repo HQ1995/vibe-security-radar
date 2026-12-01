@@ -556,7 +556,10 @@ def seal(run: str, key: str) -> dict:
         if problems:
             return set_state(case, 'HOLD', stage='primary', problems=problems, next='Correct the primary draft.')
         record = read(primary / 'record.json')
-        route = radar_focus.route(case, info, record, read(primary / 'research.json')['research'], facts)
+        try:
+            route = radar_focus.route(case, info, record, read(primary / 'research.json')['research'], facts)
+        except ValueError as exc:
+            return set_state(case, 'HOLD', stage='primary', problems=[str(exc)], next='Correct the primary draft against its sources.')
         if route['path'] == 'sources':
             return set_state(case, 'HOLD', stage='evidence', problems=route['reasons'],
                              next='Collect the missing primary sources in the primary evidence directory, update the draft and seal again.')

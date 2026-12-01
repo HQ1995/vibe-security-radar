@@ -374,7 +374,6 @@ def check_record_strict(record: dict) -> list[str]:
         others = record.get("fix_shas")
         if others is not None and (
             not isinstance(others, list)
-            or not others
             or not all(isinstance(sha, str) and SHA40.match(sha) for sha in others)
         ):
             problems.append(

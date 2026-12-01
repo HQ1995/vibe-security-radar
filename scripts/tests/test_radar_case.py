@@ -732,7 +732,7 @@ def test_agreed_researched_gap_can_land_without_a_positive_or_negative_verdict(e
     import radar_pass
     fake, _ = env
     value = blocked('alias-a')
-    value.update(ai_on_bic=None, fix_ai_marker={'state': 'UNKNOWN'})
+    value.update(ai_on_bic=None, fix_shas=[], fix_ai_marker={'state': 'UNKNOWN'})
     c, pin = focused_pair(tmp_path, value)
     draft = radar_case.read(c / 'auditor1/submission.json')
     question = value['remaining_gap']
