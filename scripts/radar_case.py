@@ -320,6 +320,13 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
                 "or develop payloads. Record missing evidence and stop on a refusal.\n\n" + text)
     if method and host == 'magpie-documents':
         text = radar_focus.document_prompt(role, info, RESEARCH_FIELDS, route.get('path') == 'direct')
+        if role == 'adjudicator':
+            sealed = read(case / 'SEAL.json')
+            errors = {lane: sealed[lane]['record_gate'] for lane in lanes if sealed[lane]['record_gate']}
+            if errors:
+                text += f"\nInclude a structured input_quality resolution for these sealed input errors: {json.dumps(errors)}"
+        if role in ('adjudicator', 'reviewer') and route.get('return_question'):
+            text += f"\nResolve the prior source review question: {route['return_question']}"
     path = case / 'assignments' / f'{role}.md'
     if path.exists():
         path.rename(path.with_name(f'{role}-{len(list(path.parent.glob(role + "*.md")))}.md'))
