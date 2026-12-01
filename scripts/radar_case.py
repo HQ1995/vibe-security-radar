@@ -21,12 +21,13 @@ import urllib.request
 import uuid
 
 import claims
+import radar_focus
 import ledger_store
 import radar_submission
 from audit_envelope import status_of_verdict
 from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, load_record
 from audit_reduction_gate import RESEARCH_CONTRACT, check_delivery, check_research_work, digest
-from compare_slots import research_differences_many
+from compare_slots import RESEARCH_FIELDS, research_differences_many
 
 REPO = Path(__file__).resolve().parents[1]
 RESEARCH = REPO / 'research'
@@ -87,7 +88,7 @@ def lanes_of(info: dict) -> list[str]:
 
 
 def roles_of(info: dict) -> list[str]:
-    return [*lanes_of(info), 'adjudicator', 'reviewer']
+    return [*lanes_of(info), *(['factcheck'] if info.get('focused') else []), 'adjudicator', 'reviewer']
 
 
 def state_of(case: Path) -> dict:
@@ -176,7 +177,9 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
 
 
 def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = True,
-            auditors: int = 2, single_draft: bool = False) -> list[dict]:
+            auditors: int | None = None, single_draft: bool = False) -> list[dict]:
+    focused = auditors is None
+    auditors = 2 if auditors is None else auditors
     if auditors < 2:
         raise ValueError('independent research needs at least two auditors')
     if auditors > len(roster()['auditor']):
@@ -188,8 +191,10 @@ def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = Tr
         if root.exists():
             raise ValueError('directory exists without run.json; choose a new run name')
         root.mkdir(parents=True)
-        write(root / 'run.json', {'run': run, 'leader': leader, 'cutoff': cutoff, 'created_at': now(), 'single_draft': single_draft})
+        write(root / 'run.json', {'run': run, 'leader': leader, 'cutoff': cutoff, 'created_at': now(), 'single_draft': single_draft or focused, 'focused': focused})
     meta = read(root / 'run.json')
+    if meta.get('focused') and (not focused or meta['cutoff'] != cutoff):
+        raise ValueError('keep the prepared review method and cutoff')
     if single_draft and not meta.get('single_draft'):
         raise ValueError('start a new run to try single-draft delivery')
     if meta['leader'] != leader:
@@ -211,6 +216,7 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) ->
     row = current['row']
     info = {'run': meta['run'], 'key': case.name, 'class_id': class_id, 'advisory_ids': row['advisory_ids'],
             'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(), 'single_draft': meta.get('single_draft', False),
+            'focused': meta.get('focused', False),
             'base': {'revision': current['revision'], 'change_set_id': current['change_set_id'],
                      'row_sha256': ledger_store.sha256(ledger_store.raw_row(row))},
             'lanes': [f'auditor{n}' for n in range(1, auditors + 1)], 'prepared_at': now(), 'roles': {}}
@@ -227,7 +233,7 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) ->
     for name in (*roles_of(info), 'assignments'):
         (case / name).mkdir()
     write(case / 'case.json', info)
-    return set_state(case, 'PREPARED', class_id=class_id, next='Prompt both auditors.')
+    return set_state(case, 'PREPARED', class_id=class_id, next='Prompt the primary and blind fact checker.' if info['focused'] else 'Prompt both auditors.')
 
 
 def prompt(run: str, key: str, role: str, model: str, host: str | None = None) -> str:
@@ -250,10 +256,28 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
     if role not in roles_of(info):
         raise ValueError(f'role must be one of {roles_of(info)}')
     kind = 'auditor' if role in lanes else role
-    allowed = roster()[kind]
+    method = info.get('focused')
+    route = read(case / 'route.json') if method and (case / 'route.json').exists() else {}
+    if method:
+        if (case / 'SEAL.json').exists() and role in read(case / 'SEAL.json'):
+            raise ValueError('role is already sealed')
+        if role in ('auditor2', 'adjudicator') and route.get('path') != 'expanded':
+            raise ValueError('full second report and adjudication require an expanded review')
+        if role == 'auditor1' and route:
+            raise ValueError('primary report already frozen')
+        if role == 'factcheck' and (case / 'blind.json').exists():
+            raise ValueError('blind answer is frozen')
+    group = ('primary' if method and role == 'auditor1' else 'auditor' if role == 'factcheck' else kind)
+    allowed = roster()[group]
+    if method and role == 'reviewer' and route.get('path') == 'direct':
+        allowed = [info['roles']['factcheck']['model']]
     if model not in allowed:
         raise ValueError(f'{role} must use a model from models.json: {allowed}')
     taken = {info['roles'][lane]['model'] for lane in lanes if lane != role and lane in info['roles']}
+    if method and role in ('auditor1', 'factcheck'):
+        peer = 'auditor1' if role == 'factcheck' else 'factcheck'
+        if peer in info['roles'] and auditor_model(info['roles'][peer]['model']) == auditor_model(model):
+            raise ValueError('the primary and blind fact checker need different models')
     # Cases already in flight may record either gateway spelling of the same model.
     taken = {auditor_model(name) for name in taken}
     if kind == 'auditor' and model in taken:
@@ -261,7 +285,7 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
         raise ValueError(f'another auditor of this case already uses {model}; unused: {free}')
     if role == 'adjudicator' and not (case / 'SEAL.json').exists():
         raise ValueError('seal both auditor lanes first')
-    if role == 'reviewer' and not (case / 'gate.json').exists():
+    if role == 'reviewer' and (not (case / 'gate.json').exists() or not (case / 'SEAL.json').exists()):
         raise ValueError('check the adjudication first')
     writing = ("Within 15 minutes start submission.json in your own scratch directory. "
                "Maintain one draft throughout. Follow Single-draft delivery in the submission reference. "
@@ -273,9 +297,26 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
               'repo': info.get('repo') or 'not recorded', 'case': case, 'run_dir': root, 'inputs': case / 'inputs',
               'out': case / role, 'scratch': case / 'scratch' / role, 'clones': CLONES, 'skills': SKILLS,
               'repo_root': REPO, 'cutoff': info['cutoff'], 'contract_version': CONTRACT_VERSION,
-              'minutes': MINUTES[kind], 'run': root.name, 'key': case.name, 'n': len(lanes),
+              'minutes': MINUTES.get(kind, 10), 'run': root.name, 'key': case.name, 'n': len(lanes),
               'lanes': '\n'.join(f'- {lane}: {case / lane}' for lane in lanes)}
     text = (ASSIGNMENTS / f'{kind}.md').read_text().format_map(values)
+    if method and role == 'reviewer' and route.get('path') == 'direct':
+        text = (f"Review {case / 'auditor1'} and your frozen independent answer in {case / 'factcheck'}. "
+                f"Recheck the primary sources against cause, impact, history, and AI role. "
+                f"Record reviewed_dimensions as {list(RESEARCH_FIELDS)} after examining each one. Return material errors. Write {case / 'reviewer/review.json'} under the review contract in "
+                f"{SKILLS / 'radar-lead/SKILL.md'}. Pin primary evidence. Use published documents only.")
+    if method and role == 'adjudicator':
+        text += (f"\nRead the frozen blind answer {case / 'factcheck/facts.json'} and routing reasons "
+                 f"in {case / 'route.json'}. Address the material differences in your decision basis "
+                 "and pin the blind answer in decision.evidence alongside primary evidence.")
+    if method and role == 'reviewer' and route.get('path') == 'expanded':
+        text += f"\nCheck the blind answer {case / 'factcheck/facts.json'} and the adjudicator's treatment of it."
+    if method:
+        text = ("Scope for this assignment: documentary review of published advisories, version history "
+                "and change attribution. Use source evidence only. Do not run products, reproduce vulnerabilities "
+                "or develop payloads. Record missing evidence and stop on a refusal.\n\n" + text)
+    if method and host == 'magpie-documents':
+        text = radar_focus.document_prompt(role, info, RESEARCH_FIELDS, route.get('path') == 'direct')
     path = case / 'assignments' / f'{role}.md'
     if path.exists():
         path.rename(path.with_name(f'{role}-{len(list(path.parent.glob(role + "*.md")))}.md'))
@@ -285,6 +326,50 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
                            'assignment_sha256': digest(path), 'at': now()}
     write(case / 'case.json', info)
     return text
+
+
+def receive_document(case, role, reply_path, assignment_hash):
+    info = read(case / 'case.json')
+    if (case.parent / 'STOP').exists() or not info.get('focused'):
+        raise ValueError('document delivery requires an active focused batch')
+    if role not in roles_of(info):
+        raise ValueError('unknown document role')
+    meta = info['roles'].get(role, {})
+    if (meta.get('host') != 'magpie-documents' or assignment_hash != meta.get('assignment_sha256')
+            or digest(case / 'assignments' / f'{role}.md') != assignment_hash):
+        raise ValueError('document reply does not match its assignment')
+    directory = case / role
+    if ((case / 'SEAL.json').exists() and role in read(case / 'SEAL.json')
+            or role == 'factcheck' and (case / 'blind.json').exists()
+            or role == 'auditor1' and (case / 'route.json').exists()):
+        raise ValueError('document role is already frozen')
+    scratch = case / 'scratch' / role
+    data = reply_path.read_bytes()
+    archive = scratch / ('response-' + ledger_store.sha256(data) + '.json')
+    if archive.resolve() != archive or scratch.resolve() != scratch:
+        raise ValueError('redirected reply archive')
+    if not archive.exists():
+        archive.write_bytes(data)
+    response = load_record(data.decode())
+    answer = radar_focus.reply_object(response)
+    if answer.get('stop'):
+        return stop(info['run'], info['key'], str(answer['stop']), archive)
+    if auditor_model(response.get('model')) != auditor_model(meta['model']):
+        raise ValueError('response model differs from its assignment')
+    if role == 'factcheck':
+        radar_focus.validate_facts(case, info, answer)
+        write(directory / 'facts.json', answer)
+    elif role == 'reviewer':
+        write(directory / 'review.json', answer)
+        review_of(case)
+    else:
+        draft = scratch / 'submission.json'
+        write(draft, answer)
+        radar_submission.render(directory, draft)
+        problems = lint(directory, info['class_id'])
+        if problems:
+            raise ValueError('; '.join(problems))
+    return {'case': info['key'], 'role': role, 'received': archive.name}
 
 
 def lint(directory: Path, class_id: str) -> list[str]:
@@ -364,16 +449,87 @@ def changes(case: Path) -> list[str]:
     return problems
 
 
+def direct_review(case: Path) -> bool:
+    route = case / 'route.json'
+    return route.is_file() and read(route).get('path') == 'direct'
+
+
+def verify_blind(case, info):
+    model = info['roles']['factcheck']['model']
+    if auditor_model(model) == auditor_model(info['roles']['auditor1']['model']):
+        raise ValueError('the primary and blind reviewer must be independent models')
+    facts = read(case / 'factcheck/facts.json')
+    radar_focus.validate_facts(case, info, facts)
+    assignment = case / 'assignments/factcheck.md'
+    meta = info['roles']['factcheck']
+    if digest(assignment) != meta['assignment_sha256']:
+        raise ValueError('blind assignment changed')
+    path = case / 'blind.json'
+    entry = {'model': model, 'assignment': digest(assignment),
+             'files': {str(p): digest(p) for p in files_of(case / 'factcheck')},
+             'inputs': {str(p): digest(p) for p in files_of(case / 'inputs')}}
+    if path.exists():
+        if entry != read(path):
+            raise ValueError('frozen blind answer or source packet changed')
+    else:
+        freeze(case / 'factcheck')
+        write(path, entry)
+    return facts
+
+
+def verify_direct(case, info):
+    if not (case / 'blind.json').is_file():
+        raise ValueError('missing original blind seal')
+    facts = verify_blind(case, info)
+    primary = case / 'auditor1'
+    result = radar_focus.route(case, info, read(primary / 'record.json'),
+                               read(primary / 'research.json')['research'], facts)
+    if (result['path'] != 'direct' or read(case / 'gate.json').get('accepted_role') != 'auditor1'
+            or info['roles'].get('reviewer', {}).get('model') != info['roles']['factcheck']['model']):
+        raise ValueError('direct review lacks its independent reviewer or needs full adjudication')
+
+
 def seal(run: str, key: str) -> dict:
     case = case_dir(run, key)
     info = read(case / 'case.json')
+    if (case.parent / 'STOP').exists():
+        raise ValueError('run stopped')
     if (case / 'SEAL.json').exists():
         return {'case': key, **state_of(case)}
+    extra = {}
+    if info.get('focused'):
+        facts = verify_blind(case, info)
+        primary = case / 'auditor1'
+        problems = lint(primary, info['class_id'])
+        if problems:
+            return set_state(case, 'HOLD', stage='primary', problems=problems, next='Correct the primary draft.')
+        record = read(primary / 'record.json')
+        route = radar_focus.route(case, info, record, read(primary / 'research.json')['research'], facts)
+        route_file = case / 'route.json'
+        if route_file.exists():
+            saved = read(route_file)
+            if saved['primary'] != {str(p): digest(p) for p in files_of(primary)}:
+                raise ValueError('primary delivery changed after routing')
+            route = saved
+        else:
+            route['primary'] = freeze(primary)
+            write(route_file, route)
+        blind = read(case / 'blind.json')
+        extra = {'factcheck': {'files': blind['files']}, 'inputs': {'files': blind['inputs']}}
+        if route['path'] == 'direct':
+            sealed = {'at': now(), **extra, 'auditor1': {'files': route['primary']}}
+            write(case / 'gate.json', {'delivery_valid': True, 'outcome': 'ACCEPTED',
+                                       'method': 'focused', 'accepted_role': 'auditor1'})
+            state = set_state(case, 'CHECKED', verdict=record['verdict'], next='Reveal the report to the blind reviewer.')
+            write(case / 'SEAL.json', sealed)
+            return state
+        if not (case / 'auditor2/record.json').exists():
+            return set_state(case, 'EXPANDED', reasons=route['reasons'], next='Request an independent full second report.')
     problems = [p for lane in lanes_of(info) for p in lint(case / lane, info['class_id'])]
     if problems:
         return set_state(case, 'HOLD', stage='seal', problems=problems,
                          next='Send the problems back to the same auditor; nothing is sealed yet.')
-    sealed = {'at': now()}
+    sealed = {'at': now(), **extra}
     for lane in lanes_of(info):
         record = read(case / lane / 'record.json')
         sealed[lane] = {'record_gate': check_record(record) + check_record_strict(record), 'files': freeze(case / lane)}
@@ -423,12 +579,24 @@ def check(run: str, key: str, dry_run: bool = False) -> dict:
     case = case_dir(run, key)
     info = read(case / 'case.json')
     if not (case / 'SEAL.json').exists():
-        raise ValueError('seal both auditor lanes first')
+        raise ValueError('seal the required roles first')
+    if info.get('focused') and direct_review(case):
+        problems = changes(case)
+        if problems:
+            raise ValueError('; '.join(problems))
+        return {'case': key, **state_of(case), 'ready': True, 'outcome': read(case / 'gate.json')['outcome']}
     if 'adjudicator' in read(case / 'SEAL.json'):
         return {'case': key, **state_of(case)}
     problems = changes(case) + lint(case / 'adjudicator', info['class_id'])
-    if not (case / 'adjudicator' / 'decision.json').is_file():
+    decision_file = case / 'adjudicator/decision.json'
+    if not decision_file.is_file():
         problems.append('adjudicator: missing decision.json')
+    elif info.get('focused'):
+        blind_pin = case / 'factcheck/facts.json'
+        evidence = absolute(read(decision_file).get('evidence', []), decision_file.parent)
+        if not any(isinstance(pin, dict) and Path(pin.get('path', '')).resolve() == blind_pin
+                   and pin.get('sha256') == digest(blind_pin) for pin in evidence):
+            problems.append('adjudicator: address and pin the frozen blind check in decision.evidence')
     if not problems:
         with TemporaryDirectory() if dry_run else nullcontext(case) as temporary:
             target = Path(temporary) / 'decisions.json'
@@ -453,7 +621,22 @@ def check(run: str, key: str, dry_run: bool = False) -> dict:
 
 def reopen(run: str, key: str) -> dict:
     case = case_dir(run, key)
-    sealed = read(case / 'SEAL.json')
+    seal_file = case / 'SEAL.json'
+    sealed = read(seal_file) if seal_file.is_file() else {}
+    route_file = case / 'route.json'
+    if (route_file.is_file() and state_of(case)['phase'] == 'RETURNED' and 'adjudicator' not in sealed
+            and not (case / 'land/patch.jsonl').exists()):
+        route = read(route_file)
+        for name in ('reviewer', 'gate.json', 'SEAL.json'):
+            path = case / name
+            archived = case / f'{path.stem}-v1{path.suffix}'
+            if not archived.exists():
+                path.rename(archived)
+        (case / 'reviewer').mkdir(exist_ok=True)
+        route.update(path='expanded', reasons=['source reviewer returned the primary report'],
+                     return_question=read(case / 'reviewer-v1/review.json')['next_question'])
+        write(route_file, route)
+        return set_state(case, 'EXPANDED', next='Assign a fresh independent full second report.')
     if ('adjudicator' not in sealed or state_of(case)['phase'] != 'RETURNED'
             or (case / 'land' / 'runs.json').exists() or (case / 'land' / 'patch.jsonl').exists()):
         raise ValueError('only a returned adjudication that has not started landing can be reopened')
@@ -488,6 +671,9 @@ def review_of(case: Path) -> dict:
                    or item['path'] not in sealed or sealed[item['path']] != item.get('sha256')
                    for item in evidence)):
         raise ValueError('review.json needs decision ACCEPT or RETURN, a basis and evidence pinned to sealed files')
+    if review['decision'] == 'ACCEPT' and direct_review(case):
+        if set(review.get('reviewed_dimensions', [])) != set(RESEARCH_FIELDS):
+            raise ValueError('direct reviewer must independently check and name all research dimensions')
     if review['decision'] == 'ACCEPT':
         sources = set(reviewer_receipts)
         for entry in read(case / 'inputs' / 'SOURCES.json')['sources']:
@@ -533,19 +719,25 @@ def assessment(case: Path, info: dict, role: str) -> dict:
         verdict = 'REVIEW_' + load_record(review)['decision']
     else:
         verdict = 'NO_DELIVERY'
+    facts = text('facts.json')
+    if role == 'factcheck' and facts:
+        verdict = 'BLIND_' + load_record(facts)['verdict']
     meta = info['roles'].get(role, {'model': 'leader session', 'host': 'unrecorded', 'assignment_sha256': None})
     seed = f"{info['run']}:{info['key']}:{role}:{meta['assignment_sha256']}"
     return {'assessment_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'radar-assessment:' + seed)),
             'run_id': str(uuid.uuid5(uuid.NAMESPACE_URL, 'radar-run:' + seed)),
             'class_id': info['class_id'], 'base_ledger_revision': info['base']['revision'],
             'agent_id': f"{info['run']}-{info['key']}-{role}", 'verdict': verdict,
-            'reasoning': text('REPORT.md') or review or text('SUMMARY.md') or 'No report was delivered.',
-            'raw_output': json.dumps({'summary': text('SUMMARY.md'), 'report': text('REPORT.md'), 'review': review},
+            'reasoning': text('REPORT.md') or review or facts or text('SUMMARY.md') or 'No report was delivered.',
+            'raw_output': json.dumps({'summary': text('SUMMARY.md'), 'report': text('REPORT.md'), 'review': review, 'blind_facts': facts, 'decision': text('decision.json')},
                                       ensure_ascii=False),
             'causal_chain': record or {},
             'evidence': {'files': read(case / 'SEAL.json').get(role, {}).get('files', {})},
             'metadata': {'case': f"{info['run']}/{info['key']}", 'role': role, 'model': meta['model'],
-                         'host': meta['host'], 'contract': info['contract'], 'source_cutoff': info['cutoff']}}
+                         'host': meta['host'], 'contract': info['contract'], 'source_cutoff': info['cutoff'],
+                         **({'review_method': 'primary-blind', 'route': read(case / 'route.json')['path'],
+                             'blind_sha256': digest(case / 'factcheck/facts.json')}
+                            if info.get('focused') else {})}}
 
 
 def start_runs(case: Path, info: dict, items: list[dict]) -> dict:
@@ -608,23 +800,41 @@ def duplicate_tps(row: dict) -> list[str]:
 
 def land_case(case: Path) -> dict:
     info = read(case / 'case.json')
+    if (case.parent / 'STOP').exists():
+        return {'case': case.name, **state_of(case), 'run_stopped': True}
     if state_of(case)['phase'] in CLOSED or not (case / 'gate.json').exists():
         return {'case': case.name, **state_of(case)}
     review = review_of(case)
     if review['decision'] == 'RETURN':
         return set_state(case, 'RETURNED', next_question=review['next_question'],
-                         next='Run reopen, then continue the same adjudicator with the question.')
+                         next=('Run reopen for an independent second report.' if direct_review(case) else
+                               'Run reopen, then continue the same adjudicator with the question.'))
     problems = changes(case)
     if problems:
         raise ValueError('; '.join(problems))
     sealed = read(case / 'SEAL.json')
+    if info.get('focused') and direct_review(case):
+        verify_direct(case, info)
+        decision = {'status': 'ACCEPTED', 'basis': review['basis'],
+              'evidence': review['evidence'], 'accepted_role': 'auditor1', 'reviewed_dimensions': review['reviewed_dimensions'],
+              'resolutions': {}, 'next_question': None}
+        if 'reviewer' not in sealed:
+            decision['validator_sha256'] = {p.name: digest(p) for p in (
+                Path(__file__), Path(radar_focus.__file__), REPO / 'scripts/audit_record_gates.py',
+                REPO / 'scripts/audit_reduction_gate.py')}
+            write(case / 'reviewer/decision.json', decision)
+        elif any(read(case / 'reviewer/decision.json').get(k) != v for k, v in decision.items()):
+            raise ValueError('sealed decision does not match the direct review')
     if 'reviewer' not in sealed:
         sealed['reviewer'] = {'files': freeze(case / 'reviewer')}
         write(case / 'SEAL.json', sealed)
     gate = read(case / 'gate.json')
-    record = with_follow_ups(read(case / 'adjudicator' / 'record.json'), review)
+    direct = info.get('focused') and direct_review(case)
+    final_role = 'auditor1' if direct else 'adjudicator'
+    record = with_follow_ups(read(case / final_role / 'record.json'), review)
     (case / 'land').mkdir(exist_ok=True)
-    items = [assessment(case, info, role) for role in roles_of(info)]
+    roles = ['auditor1', 'factcheck', 'reviewer'] if direct else roles_of(info)
+    items = [assessment(case, info, role) for role in roles]
     (case / 'land' / 'assessments.jsonl').write_text(
         ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n' for item in items))
     status = status_of_verdict(record.get('verdict'))
@@ -666,8 +876,10 @@ def land_record(case: Path, info: dict, record: dict, items: list[dict], status:
             return set_state(case, 'HOLD', stage='land',
                              next='a previous finalize has no matching landing; inspect history before any new write')
         write(intent, {'at': now(), 'patch_sha256': digest(patch_path)})
+        description = ("primary report, independent blind facts and source review" if direct_review(case)
+                       else "independent full audits, adjudication and review")
         ledger(case, 'finalize', str(patch_path), '--actor', info['leader'], '--description',
-               f"{info['run']} case {info['key']}: two independent audits, sole adjudication and leader review",
+               f"{info['run']} case {info['key']}: {description}",
                structured=False)
     row, history = ledger(case, 'get', cid), ledger(case, 'history', cid)
     latest = history['versions'][-1]
@@ -693,7 +905,9 @@ def land(run: str, only: set[str] | None = None) -> list[dict]:
         if only and case.name not in only:
             continue
         try:
-            results.append(land_case(case))
+            with (case / '.prompt.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                results.append(land_case(case))
         except (OSError, ValueError, KeyError, TypeError, claims.ClaimsError) as exc:
             results.append(set_state(case, 'HOLD', stage='land', next=f'landing: {exc}'))
     return results
@@ -722,6 +936,18 @@ def short(value, limit: int = 240):
 def compare(run: str, key: str) -> dict:
     case = case_dir(run, key)
     info = read(case / 'case.json')
+    if info.get('focused') and not (case / 'auditor2/record.json').exists():
+        if not (case / 'blind.json').exists():
+            raise ValueError('seal the independent blind answer before comparing')
+        facts = verify_blind(case, info)
+        primary = case / 'auditor1'
+        record = read(primary / 'record.json')
+        compared = radar_focus.route(case, info, record, read(primary / 'research.json')['research'], facts)
+        if (case / 'route.json').exists():
+            routed = read(case / 'route.json')
+            compared.update(path=routed['path'], reasons=routed['reasons'])
+        return {'case': key, 'class_id': info['class_id'], 'primary': record['verdict'], 'blind': facts['verdict'],
+                **compared}
     names = [*lanes_of(info), 'adjudicator']
     records = {name: read(case / name / 'record.json') for name in names if (case / name / 'record.json').is_file()}
     if len(records) < 2:
@@ -745,7 +971,7 @@ def main() -> int:
     p.add_argument('--leader', required=True)
     p.add_argument('--cutoff', default=now())
     p.add_argument('--no-fetch', action='store_true')
-    p.add_argument('--auditors', type=int, default=2)
+    p.add_argument('--auditors', type=int, help='use the full independent-report workflow with N auditors')
     p.add_argument('--single-draft', action='store_true')
     p = sub.add_parser('render')
     p.add_argument('directory', type=Path)
@@ -755,6 +981,12 @@ def main() -> int:
     p.add_argument('--role', required=True)
     p.add_argument('--model', required=True)
     p.add_argument('--host')
+    p = sub.add_parser('receive')
+    p.add_argument('--run', required=True)
+    p.add_argument('--case', required=True)
+    p.add_argument('--role', required=True)
+    p.add_argument('--reply', required=True, type=Path)
+    p.add_argument('--assignment-sha256', required=True)
     p = sub.add_parser('lint')
     p.add_argument('directory', type=Path)
     for name in ('seal', 'check', 'reopen', 'compare'):
@@ -795,6 +1027,11 @@ def main() -> int:
                     result = check(args.run, args.case, args.dry_run)
                 else:
                     result = reopen(args.run, args.case)
+        elif args.action == 'receive':
+            case = case_dir(args.run, args.case)
+            with (case / '.prompt.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                result = receive_document(case, args.role, args.reply, args.assignment_sha256)
         elif args.action == 'lint':
             directory = args.directory.resolve()
             problems = lint(directory, read(directory.parent / 'case.json')['class_id'])

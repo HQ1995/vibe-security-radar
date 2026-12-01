@@ -9,8 +9,8 @@ The leader runs this skill. It ends with a manifest of newly admitted cases, whi
 [radar-lead](../radar-lead/SKILL.md) researches like any other case. Capturing or admitting
 an advisory is source accounting, never a research conclusion.
 
-Run from the repository root with `.venv/bin/python` (see `scripts/requirements.txt`)
-under `numactl --cpunodebind=1 --membind=1`. Use `GITHUB_TOKEN`/`NVD_API_KEY` from the
+Run from the repository root with `.venv/bin/python` (see `scripts/requirements.txt`).
+Use `GITHUB_TOKEN`/`NVD_API_KEY` from the
 environment when available; never put them in arguments or files.
 
 ## 1. Freeze the window

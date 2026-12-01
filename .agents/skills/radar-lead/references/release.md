@@ -3,8 +3,7 @@
 Use this for claims, handoff, ledger landing and website publication. Research rules
 remain in [audit protocol](../../radar-audit/references/protocol.md) and
 [adjudication protocol](../../radar-adjudicate/references/protocol.md); command details are in
-[operations](operations.md). Run commands from the repository root
-with the NUMA binding in [AGENTS.md](../../../../AGENTS.md), except where `web/` is specified.
+[operations](operations.md). Run commands from the repository root unless the instructions specify `web/`.
 
 The normal path is **leader claim -> N independent reports -> adjudication -> finalize
 in Neon -> generate site data -> deploy and verify -> release**. Stop at the authorized

@@ -19,6 +19,11 @@ def documents(draft, adjudicator):
     decision = draft.get("decision", {})
     if not all(isinstance(x, dict) for x in (record, work, decision)):
         raise ValueError("record, research and decision must be objects")
+    if set(work) == {"class_id", "contract", "protocol_version", "research"}:
+        if (work["class_id"] != record.get("class_id") or work["protocol_version"] != record.get("protocol_version")
+                or work["contract"] != RESEARCH_CONTRACT or not isinstance(work["research"], dict)):
+            raise ValueError("research sidecar does not match the submitted record")
+        work = work["research"]
     summary = [f"{record['class_id']} — {record['verdict']}"]
     report = [f"# {summary[0]}"]
     for title, dimensions in (("Cause", ("advisory", "mechanism")), ("Impact", ()),

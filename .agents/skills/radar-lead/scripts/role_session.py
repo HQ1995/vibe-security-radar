@@ -118,6 +118,10 @@ def main(args_list=None) -> int:
     args = parser.parse_args(args_list)
     prompt = sys.stdin.read()
     args.scratch, args.out = role_sandbox.role_paths(args.scratch, args.out)
+    if args.out.name == "factcheck" and args.require == ["REPORT.md", "record.json"]:
+        args.require = ["facts.json"]
+    if args.out.name == "reviewer" and args.require == ["REPORT.md", "record.json"]:
+        args.require = ["review.json"]
     events, reply = args.scratch / "events.jsonl", args.scratch / "reply.md"
     start = time.time()
     deadline = start + args.timeout

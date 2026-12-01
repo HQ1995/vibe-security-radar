@@ -155,3 +155,22 @@ def test_stopped_run_never_starts_or_appends_to_role_logs(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="run stopped"):
         rs.main(["--model", "m", "--scratch", str(log.parent), "--out", str(out), "--codex", str(fake)])
     assert not log.exists() and not (log.parent / "session.log").exists()
+
+
+def test_focused_sandbox_hides_peer_until_review(tmp_path):
+    import subprocess
+    case = tmp_path / "case"
+    for name in ("inputs", "auditor1", "auditor2", "factcheck", "reviewer", "scratch/factcheck", "scratch/reviewer"):
+        (case / name).mkdir(parents=True)
+    (case / "case.json").write_text('{"focused":true,"lanes":["auditor1","auditor2"]}')
+    (case / "auditor1/opinion").write_text("primary")
+    (case / "auditor2/opinion").write_text("other")
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    def visible(role, source):
+        argv = rs.role_sandbox.command(runtime, case / "scratch" / role, case / role, "/usr/bin/test")
+        return subprocess.run([*argv, "-f", str(case / source)]).returncode == 0
+    assert not visible("factcheck", "auditor1/opinion")
+    (case / "route.json").write_text('{"path":"direct"}')
+    (case / "SEAL.json").write_text('{"auditor1":{},"factcheck":{},"inputs":{}}')
+    assert visible("reviewer", "auditor1/opinion") and not visible("reviewer", "auditor2/opinion")

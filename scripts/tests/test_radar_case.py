@@ -438,7 +438,7 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
     manifest = tmp_path / "manifest.txt"
     manifest.write_text("alias-a\n")
     radar_case.prepare("draft-0001", manifest, "leader", "2026-10-14T00:00:00Z",
-                       fetch=False, single_draft=True)
+                       fetch=False, auditors=2, single_draft=True)
     case = radar_case.case_dir("draft-0001", "001")
 
     def isolated_cli(role, *args):
@@ -519,3 +519,129 @@ def test_sealing_rejects_links_before_changing_file_permissions(tmp_path):
     with pytest.raises(ValueError, match="linked"):
         radar_case.freeze(lane)
     assert outside.stat().st_mode == before
+
+
+def focused_pair(tmp_path, value=None, blind_verdict=None):
+    run = 'focus'
+    roster = radar_case.roster()
+    roster['primary'] = ['primary-model']
+    radar_case.write(radar_case.MODELS, roster)
+    manifest = tmp_path / 'focus.txt'
+    manifest.write_text('alias-a\n')
+    radar_case.prepare(run, manifest, 'leader', '2026-10-14T00:00:00Z', fetch=False)
+    c = radar_case.case_dir(run, '001')
+    value = value or record('alias-a', ai_marker={'state': 'UNKNOWN'}, ai_on_bic=None)
+    src = c / 'inputs/source.json'
+    src.write_text('{"official_fixture": true}\n')
+    pin = {'path': str(src), 'sha256': digest(src)}
+    radar_case.write(c / 'inputs/SOURCES.json', {'sources': [{'id': IDS['alias-a'], 'retained': True,
+                                                             'file': src.name, 'sha256': pin['sha256']}]})
+    radar_case.prompt(run, '001', 'auditor1', 'primary-model')
+    radar_case.prompt(run, '001', 'factcheck', 'model-a')
+    draft = {'record': value, 'research': {k: {'finding': 'Documented fixture observation.', 'evidence': [pin],
+             'work_state': 'COMPLETE', 'evidence_grade': 'BOUND', 'routes': [],
+             'next_permitted_route': None, 'missing_fact': None} for k in WORK_DIMENSIONS}}
+    path = c / 'scratch/auditor1/submission.json'
+    radar_case.write(path, draft)
+    radar_case.radar_submission.render(c / 'auditor1', path)
+    facts = {k: value.get(k) for k in radar_case.radar_focus.KEYS}
+    facts.update(verdict=blind_verdict or value['verdict'], ai_marker_state='UNKNOWN',
+                 fix_ai_marker_state='UNKNOWN', missing_fact=None, basis='Checked fixture document.', evidence=[pin])
+    radar_case.write(c / 'factcheck/facts.json', facts)
+    return c, pin
+
+
+def test_primary_and_blind_review_to_landing(env, tmp_path):
+    fake, _ = env
+    c, pin = focused_pair(tmp_path)
+    assert radar_case.seal('focus', '001')['phase'] == 'CHECKED'
+    with pytest.raises(ValueError, match='sealed|frozen'):
+        radar_case.prompt('focus', '001', 'factcheck', 'model-b')
+    with pytest.raises(ValueError):
+        radar_case.prompt('focus', '001', 'reviewer', 'model-b')
+    radar_case.prompt('focus', '001', 'reviewer', 'model-a')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': 'Checked the source.',
+                    'evidence': [pin], 'reviewed_dimensions': list(RESEARCH_FIELDS)})
+    assert radar_case.land('focus')[0]['phase'] == 'LANDED'
+    assert len(fake.assessments) == 3
+    assert radar_case.read(c / 'reviewer/decision.json')['accepted_role'] == 'auditor1'
+    assert radar_case.read(c / 'land/patch.jsonl')['row']['causal_research'] == radar_case.read(c / 'auditor1/record.json')
+
+
+def test_material_disagreement_cannot_use_the_direct_path(env, tmp_path):
+    c, _ = focused_pair(tmp_path, blind_verdict='EVIDENCE_GAP')
+    assert radar_case.seal('focus', '001')['phase'] == 'EXPANDED'
+    assert not (c / 'gate.json').exists()
+    with pytest.raises(ValueError):
+        radar_case.prompt('focus', '001', 'reviewer', 'model-strong')
+    radar_case.prompt('focus', '001', 'auditor2', 'model-b')
+    (c / 'inputs/source.json').write_text('changed')
+    with pytest.raises(ValueError, match='changed'):
+        radar_case.seal('focus', '001')
+
+
+def test_return_archives_direct_review_before_independent_escalation(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    radar_case.seal('focus', '001')
+    radar_case.prompt('focus', '001', 'reviewer', 'model-a')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'RETURN', 'basis': 'Alias conflict.',
+                    'evidence': [pin], 'next_question': 'Which alias is keyed?'})
+    assert radar_case.land('focus')[0]['phase'] == 'RETURNED'
+    assert radar_case.reopen('focus', '001')['phase'] == 'EXPANDED'
+    assert (c / 'reviewer-v1/review.json').exists() and not (c / 'gate.json').exists()
+    radar_case.prompt('focus', '001', 'auditor2', 'model-b')
+
+
+def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
+    fake, _ = env
+    c, pin = focused_pair(tmp_path, blind_verdict='EVIDENCE_GAP')
+    assert radar_case.seal('focus', '001')['phase'] == 'EXPANDED'
+    draft = radar_case.read(c / 'auditor1/submission.json')
+    def render(role, model, value):
+        radar_case.prompt('focus', '001', role, model)
+        path = c / 'scratch' / role / 'submission.json'
+        radar_case.write(path, value)
+        radar_case.radar_submission.render(c / role, path)
+    render('auditor2', 'model-b', draft)
+    assert radar_case.seal('focus', '001')['phase'] == 'SEALED'
+    decision = {'status': 'ACCEPTED', 'basis': 'The primary document settles the open identity question.',
+                'reviewed_dimensions': list(RESEARCH_FIELDS), 'resolutions': {}, 'evidence': [pin]}
+    render('adjudicator', 'model-strong', {**draft, 'decision': decision})
+    assert not radar_case.check('focus', '001', dry_run=True)['ready']
+    decision['evidence'].append({'path': str(c / 'factcheck/facts.json'), 'sha256': digest(c / 'factcheck/facts.json')})
+    render('adjudicator', 'model-strong', {**draft, 'decision': decision})
+    assert radar_case.check('focus', '001')['phase'] == 'CHECKED'
+    radar_case.prompt('focus', '001', 'reviewer', 'model-strong')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': 'Source independently checked.',
+                                                 'evidence': [pin]})
+    assert radar_case.land('focus')[0]['phase'] == 'LANDED'
+    assert len(fake.assessments) == 5
+
+
+def test_document_assignment_and_prose_operating_stop(env, tmp_path):
+    c, _ = focused_pair(tmp_path)
+    body = radar_case.prompt('focus', '001', 'factcheck', 'model-a', host='magpie-documents')
+    assert 'leader owns all retrieval, file writes' in body and 'radar_git.py' not in body
+    reply = tmp_path / 'reply.json'
+    radar_case.write(reply, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message', 'content': [
+        {'type': 'output_text', 'text': '# Handoff\n**Status: NOT DELIVERED. Operating stop: unavailable input.**'}]}]})
+    key = digest(c / 'assignments/factcheck.md')
+    assert radar_case.receive_document(c, 'factcheck', reply, key)['phase'] == 'STOPPED'
+    assert (c.parent / 'STOP').is_file() and list((c / 'scratch/factcheck').glob('response-*.json'))
+    with pytest.raises(ValueError, match='active focused batch'):
+        radar_case.receive_document(c, 'factcheck', reply, key)
+
+
+def test_focused_negatives_have_a_repeatable_full_audit_sample(env, tmp_path):
+    from hashlib import sha256
+    c, _ = focused_pair(tmp_path)
+    info = radar_case.read(c / 'case.json')
+    value = radar_case.read(c / 'auditor1/record.json')
+    facts = radar_case.read(c / 'factcheck/facts.json')
+    work = radar_case.read(c / 'auditor1/research.json')['research']
+    sampled = next(f'case-{n}' for n in range(100) if int(sha256(f'case-{n}'.encode()).hexdigest(), 16) % 10 == 0)
+    for row in (info, value, facts):
+        row['class_id'] = sampled
+    result = radar_case.radar_focus.route(c, info, value, work, facts)
+    assert result == {'path': 'expanded', 'reasons': ['negative quality-control sample']}
+    assert radar_case.radar_focus.route(c, info, value, work, facts) == result

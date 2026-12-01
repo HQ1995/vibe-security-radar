@@ -36,14 +36,8 @@ which of its references to read when.
   commit them. Make the smallest complete change and run the checks relevant to it; tests
   use fixtures, not live APIs.
 
-## host-1 NUMA
+## Host resources
 
-- Verify topology with `numactl -H` before heavy work. Node 0 is reserved for SORT; preserve
-  its timing bindings. Run all other commands with `numactl --cpunodebind=1 --membind=1 <cmd>`;
-  never guess CPU ranges.
-- Docker: `--cpuset-cpus=32-63,96-127 --cpuset-mems=1` after topology verification. Check
-  affinity before and after long runs (`numactl --show` or `taskset -pc $$`).
-- For a declared memory bound, record node-local `MemFree + FilePages + SReclaimable - Shmem`,
-  global `MemAvailable`, cgroup `memory.max`/`memory.high`, memory PSI and swap. Stop if
-  capacity or limits fall below the bound, or pressure/swap gates fail. Never spill onto
-  node 0; raw `MemFree` is not capacity.
+Isolate timing-sensitive benchmarks. For a job with a declared memory bound, record
+global available memory, cgroup limits, memory pressure and swap. Stop if the cgroup
+limit is below that bound or an applicable pressure or swap gate fails.

@@ -1,0 +1,17 @@
+Independently check case {case_id} from the neutral primary documents in {inputs}.
+The first ID in {advisory_ids} is the keyed advisory. Check each alias separately.
+Read the verdict and attribution definitions in {skills}/radar-audit/references/record.md.
+Identify the change carrying the defect, the AI activity on it, the separate repair and
+the most important missing fact. A disclosure on the repair alone cannot establish AI causation.
+Use published documents. Keep all technical observations at the level needed to support attribution.
+Write {out}/facts.json with these explicit fields. Use null for unknown commit IDs or
+an inapplicable exclusion ground. Use a null missing_fact only when the decisive question is settled.
+
+class_id, verdict, advisory_disposition, advisory_aliases (objects with id and state),
+introducer_sha, fix_sha, ai_marker_state, fix_ai_marker_state, false_positive_ground,
+missing_fact, basis (explain the source and what it establishes), evidence (nonempty
+list of path and sha256 objects for the retained neutral inputs or your own evidence).
+When established, put the version-boundary fields from the record, identity_class,
+disclosure_convention and minimum_fix_set in a details object using their record keys.
+Use the record vocabulary. Never consult another role's work or previous verdicts.
+A safety refusal or operating stop ends the assignment. Report it to the leader.

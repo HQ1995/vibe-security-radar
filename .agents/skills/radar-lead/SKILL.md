@@ -1,6 +1,6 @@
 ---
 name: radar-lead
-description: Coordinate Vibe Security Radar case research from a local Codex or Claude Code session - select cases, start two or more independent auditors on different preferred models, an adjudicator and a reviewer per case as fresh local sessions, seal and check their work with scripts/radar_case.py, land accepted research in the canonical ledger and prepare publication. Use for coordination, recovery, landing and release; not for researching a case yourself.
+description: Coordinate documentary case reviews. Assign a primary and an independent blind fact check, expand material or sampled cases, then seal, review and land supported findings.
 ---
 
 # Radar lead
@@ -15,8 +15,7 @@ you review a case yourself.
 
 - The user's scope and authorized endpoint: research only, or ledger landing. Publication is
   a separate, explicit authorization.
-- Run every command from the repository root with `.venv/bin/python` under
-  `numactl --cpunodebind=1 --membind=1`.
+- Run every command from the repository root with `.venv/bin/python`.
 
 ## 1. Select cases
 
@@ -46,35 +45,31 @@ Start a new run with about five cases and inspect them before scaling.
 python3 scripts/radar_case.py prepare --run <run> --manifest <file> --leader <you> --cutoff <source cutoff UTC>
 ```
 
-For a writing pilot, add `--single-draft` when creating the run. Each researcher edits
-one draft and renders its delivery. The reviewer, evidence requirements and landing checks
-use the existing protocol. For a full pass, check the export against Neon, then run
-`python3 scripts/radar_pass.py freeze <pass-directory> --cutoff <source-cutoff>`.
-Each generated manifest is one batch. Use its filename stem as the run name with
-`prepare --single-draft` and the frozen cutoff. Start as many cases as the host can
-support. `python3 scripts/radar_pass.py status <pass-directory>` checks current
-reviews and landings against the frozen denominator and the current verified export.
-A reviewed evidence gap stays visible until the missing question can be answered.
+New runs use one full primary draft and a short independent fact check. The primary
+writes one `submission.json`. Rendering produces the complete report, record, research
+sidecar and summary. Use `--auditors N` to request the prior full-report design. Existing
+runs keep their recorded method.
 
-It claims each case, retains its advisory records as the neutral packet and records the
-repository commit that carries the contract. A case another owner holds stays `FOREIGN_HOLD`.
-Each case gets two independent auditors; add `--auditors N` (up to the number of auditor
-models) for more opinions.
+For a full pass, freeze the verified export with `scripts/radar_pass.py freeze`. Use the
+frozen manifest stem and cutoff for each batch. `radar_pass.py status` counts reviewed
+and landed cases against that population. Foreign claims remain on hold.
 
 ## 3. Run each case
 
-Work on several cases at once within the host's subagent limit. For each case:
-
-1. **Auditors.** Give each lane a different auditor model from [models.json](models.json)
-   and start it through the isolated role launcher in
-   [operations](references/operations.md#operating-arrangement); its prompt is exactly what
-   `prompt --role auditorK --model <model>` prints. Start all lanes together.
-2. **Seal.** When every lane has replied, `compare` shows where the models disagree (by
-   dimension, with each lane's model); then run `seal`.
-3. **Adjudicator.** Start it the same way on an adjudicator model, and run `check` when it
-   replies.
-4. **Reviewer.** Start it the same way on a reviewer model, or for a small run do section 4
-   yourself and write `reviewer/review.json`.
+1. Prompt `auditor1` on the primary model and `factcheck` on a different auditor model.
+   Give both only the neutral primary sources. Each gets a fresh session. Use published
+   source documents for focused reviews. The blind checker writes one evidence-backed
+   `facts.json`; it can finish before the primary.
+2. Run `seal`. It freezes the blind answer, checks the primary's full draft and routes
+   the case. A positive, evidence gap, material disagreement, incomplete dimension or
+   reproducible ten-percent negative sample goes to `EXPANDED`.
+3. At `CHECKED`, prompt `reviewer`. On the direct path use the blind checker's model
+   in a fresh session. It now sees the frozen answers and checks the whole report against
+   the sources. It names every dimension it checked. An ACCEPT records its decision and
+   the primary's full record. A RETURN moves to a full second report through `reopen`.
+4. At `EXPANDED`, prompt `auditor2` for an independent full report, then `seal`.
+   At `SEALED`, prompt the sole adjudicator, run `check` and obtain source review.
+   A legacy run starts with its full auditor lanes and follows these same adjudication steps.
 
 Read `status`, not the subagents' work:
 
@@ -91,8 +86,7 @@ If any subagent reports a safety refusal, or the host refuses a turn, run
 
 ## 4. Review one case
 
-The reviewer runs this section for one case; you can run it yourself the same way. Read the
-adjudicator's report and record and every auditor's report, then check the decisive claims
+The reviewer runs this section for one case; you can run it yourself the same way. Read the sealed primary and blind answer on a direct review, or the adjudicated record and full reports on an expanded review. Check the decisive claims
 against primary evidence:
 
 - the parent of the claimed introducing change, under matched configuration and authority;
@@ -116,7 +110,7 @@ finding is itself one of the defects above.
 Write `reviewer/review.json` with `decision` `ACCEPT` or `RETURN`, a substantive `basis`,
 `evidence` entries (absolute path and SHA-256 of sealed files, neutral inputs or its own receipts in
 `reviewer/evidence`, which landing seals), `follow_ups` (a list, possibly empty), and for RETURN
-the `next_question`. An ACCEPT cites at least one retained advisory, sealed source receipt or
+the `next_question`. A direct ACCEPT also names every checked field group in `reviewed_dimensions`. An ACCEPT cites at least one retained advisory, sealed source receipt or
 reviewer recheck. A BLOCKED outcome requires evidence of the research blocker.
 
 ## 5. Land

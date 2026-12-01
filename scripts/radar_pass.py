@@ -40,10 +40,18 @@ def review_state(directory, info, state, current):
     review = case.review_of(directory)
     gate = case.read(directory / "gate.json")
     seal = case.read(directory / "SEAL.json")
-    lanes = case.lanes_of(info)
-    models = {case.auditor_model(info["roles"][lane]["model"]) for lane in lanes}
-    if (len(lanes) < 2 or len(models) != len(lanes) or not all(models)
-            or not all(role in seal for role in (*lanes, "adjudicator")) or case.changes(directory)):
+    if info.get("focused") and case.direct_review(directory):
+        case.verify_direct(directory, info)
+        required = {"auditor1", "factcheck", "inputs"}
+    else:
+        lanes = case.lanes_of(info)
+        models = {case.auditor_model(info["roles"][lane]["model"]) for lane in lanes}
+        if len(lanes) < 2 or len(models) != len(lanes) or not all(models):
+            return "NEEDS_RECHECK"
+        required = {*lanes, "adjudicator"}
+        if info.get("focused"):
+            required.add("factcheck")
+    if not required <= seal.keys() or case.changes(directory):
         return "NEEDS_RECHECK"
     if review["decision"] == "RETURN":
         return "RETURNED"

@@ -8,8 +8,8 @@ stop or a missing input, write the handoff directly to `SUMMARY.md` and stop.
 When the assignment selects this mode, keep one `submission.json` in your own scratch
 directory. Start it within 15 minutes. Its top-level fields are:
 
-- `record`: the complete record object from the record reference.
-- `research`: the six dimension entries from the research-work reference. Put each finding,
+- `record`: the complete record object, including `class_id` and `protocol_version`.
+- `research`: use the six dimension names directly as keys. The renderer adds the sidecar envelope. Put each finding,
   scope, uncertainty, route and receipt here once.
 - `decision`: the decision object from the decisions reference, for the adjudicator only.
 - `execution_notes`: optional text retaining execution problems or handoff qualifications.

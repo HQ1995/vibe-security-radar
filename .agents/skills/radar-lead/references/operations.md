@@ -1,11 +1,10 @@
 # Operations
 
-Commands for the research workflow, run from the repository root with the repository
-environment and the NUMA binding in [AGENTS.md](../../../../AGENTS.md):
+Run commands from the repository root using the project environment.
 
 ```sh
 uv venv .venv && uv pip install --python .venv/bin/python -r scripts/requirements.txt
-numactl --cpunodebind=1 --membind=1 .venv/bin/python scripts/<tool>.py ...
+.venv/bin/python scripts/<tool>.py ...
 ```
 
 ## Operating arrangement
@@ -17,16 +16,15 @@ preferred model.
 | Role | Skill | Owns |
 | --- | --- | --- |
 | Leader | radar-lead, radar-incremental | Selection, claims, sealing, acceptance, canonical writes, publication |
-| Auditor (two or more) | radar-audit | `research/<run>/<NNN>/auditor1` ... `auditorN` |
+| Primary / expanded auditor | radar-audit | `research/<run>/<NNN>/auditor1` ... `auditorN` |
+| Blind fact checker | radar-lead factcheck assignment | `factcheck/facts.json` |
 | Adjudicator | radar-adjudicate | `research/<run>/<NNN>/adjudicator` |
 | Reviewer | radar-lead, "Review one case" | `research/<run>/<NNN>/reviewer/review.json` |
 
-Every role runs on a model from [models.json](../models.json), the project's preferred
-models; `prompt` refuses any other model and refuses giving two auditors of one case the same
-model. Auditors are Claude Opus 5.5, DeepSeek V4.1 Flash and Claude Haiku 5.5, two different
-ones per case; GLM-5.3-Flash is off the auditor list (it delivered 15 of 29 attempts, mostly
-ending in tool-call loops). The adjudicator and reviewer use Opus 5.5, GLM-5.3, or Daybreak when
-Magpie's codex provider is signed in. Change the list there, not per run.
+Use the primary entry in [models.json](../models.json) for `auditor1` in a focused
+run. Use an auditor model for `factcheck`. After the blind answer is frozen, the
+same model reviews direct cases in a fresh session. Expanded cases use the auditor,
+adjudicator and reviewer rosters.
 
 A Codex or Claude Code leader starts each worker through the same local Linux launcher.
 Use an assigned model available on Magpie. The native Claude Agent tool cannot apply
@@ -34,36 +32,30 @@ the worker mounts. An unavailable provider or sandbox leaves the lane unstarted.
 
 ```sh
 P=research/<run>/<NNN>/scratch/<role>
-A=$(numactl --cpunodebind=1 --membind=1 python3 scripts/radar_case.py prompt --run <run> --case <NNN> --role <role> --model <model> --host codex-magpie)
-printf '%s' "$A" | numactl --cpunodebind=1 --membind=1 python3 .agents/skills/radar-lead/scripts/role_session.py --model <model> \
+A=$(python3 scripts/radar_case.py prompt --run <run> --case <NNN> --role <role> --model <model> --host codex-magpie)
+printf '%s' "$A" | python3 .agents/skills/radar-lead/scripts/role_session.py --model <model> \
   --scratch $P --out research/<run>/<NNN>/<role>   # reviewer: add --require review.json
 ```
 
-The leader can prompt the lanes concurrently. A per-case lock serializes model selection and
-assignment recording. Start all auditors of a case before waiting, and wait for
-every one before `seal`; `reply.md` holds each summary and `session-status.json` how the session
-ended (exit 0, 124 timeout, 125 stopped for a tool loop). A stopped loop or timeout is an
-execution failure: start the lane again on a model it has not failed on.
+Assignments and model selection are locked per case. Run the primary and blind check
+concurrently. Follow the phase reported by `seal`. On expanded or legacy cases, seal
+all full auditor reports before starting the adjudicator. The role launcher records
+events and status, stops loops and times out stalled sessions. A safety refusal or
+operating stop ends the run.
 
-`role_session.py` fixes the session settings rather than inheriting the user's Codex config:
-reasoning effort `xhigh` for every model, Haiku included (the personal default `max` made Haiku
-sessions spend their budget on 100k-token responses: 8 of 8 delivered at `xhigh`, 11 of 28 at
-`max`; the gateway usage log shows the effort each request carried), no cross-session memory, compaction at 500k tokens (the preferred models hold
-1M), and no MCP servers, sub-agents, goals or image generation (their tool schemas cost about 31k
-tokens per request). It stops a session that repeats the same tool call 12 times in a row (GLM
-sessions looped on one command for up to an hour). If the session has not written REPORT.md and
-record.json after 30 minutes (the working scratch draft in a single-draft run), it resumes the same session once with a finish-now note; sessions
-that wrote REPORT.md early delivered 22 of 24 times, those that did not 12 of 40. The timeout stays
-75 minutes. The prompt goes in on stdin
-so no session can read another's assignment from the process list. `curl -s http://127.0.0.1:3425/v1/models` shows what the gateway serves.
-A session that has written `reply.md` can still linger. Before stopping one, confirm which lane it
-is with `readlink /proc/<pid>/fd/1`, which names its `session.log`; process lists do not show the
-lane. A `429 Too Many Requests` that exhausts Codex's retries ends the session without a reply:
-start the same role again on the same model once the provider answers, and say its directory
-holds an unfinished attempt.
-A reply is not proof that the files changed. Before prompting the reviewer, confirm that
-`check --dry-run` reports the outcome the reply states and, after a reopen, that the deliverables
-differ from the archived `adjudicator-vN`; if they do not, prompt the role again and say so.
+For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
+Send the assignment, field definitions and retained source fields in a fresh request.
+Independent roles receive only neutral evidence. After sealing, the adjudicator and
+reviewer also receive the upstream reports identified by their assignment. Retain the
+request and raw response in the role's scratch directory, then import the response.
+
+```sh
+python3 scripts/radar_case.py receive --run <run> --case <NNN> --role <role> \
+  --reply <response.json> --assignment-sha256 <digest-of-the-sent-assignment>
+```
+
+The importer recognizes explicit stops, verifies the responding model and validates
+the returned files. Inspect an invalid reply before retrying.
 
 The launcher uses bubblewrap on first launch and checkpoint resume. The role starts
 in its scratch directory. Its scratch and delivery directories are the only writable
@@ -106,18 +98,16 @@ python3 scripts/radar_case.py stop --run <run> --case <NNN> --reason <text> [--e
 
 - **prepare** reads each row (`ledger_store.py get`), holds a case another owner occupies,
   claims the rest, retains its advisory records from GitHub and NVD with receipts, and
-  records the repository commit that carries the contract. `--auditors N` (default 2, at most
-  the number of auditor models) sets how many independent lanes each case gets.
+  records the repository commit that carries the contract. New runs default to primary plus blind check. Explicit `--auditors N` requests the legacy full-report design.
 - **prompt** prints and saves the assignment for one role (`auditor1` ... `auditorN`,
-  `adjudicator`, `reviewer`) on a model allowed for that role, and records the model and host. The adjudicator's prompt needs
+  `factcheck`, `adjudicator`, `reviewer`) on a model allowed for that role, and records the model and host. The adjudicator's prompt needs
   every lane sealed; the reviewer's needs a passing check.
 - **lint** checks a role directory: required files, class ID, protocol version, the
   research-work sidecar and its receipts. Workers run it themselves.
 - **compare** shows, for each research dimension and field, what every delivered lane (and
   the adjudicator, once it delivers) concluded, with its model. It reads records only.
-- **seal** needs every lane to lint clean, records their record-gate results and the hash
-  of every file, and makes the files read-only. Until then nothing is sealed and the
-  auditors can still fix their work.
+- **seal** routes a focused primary and blind answer to source review or expanded research. For full reports it records their record-gate results and the hash
+  of every file, and makes the files read-only. The frozen blind answer and routed primary remain immutable during expanded review.
 - **check** verifies the sealed lanes, builds `decisions.json` from the adjudicator's
   `decision.json` and runs the reduction gate on every lane. A pass (ACCEPTED, or a
   researched BLOCKED) seals the adjudicator; otherwise its problems go back to the
