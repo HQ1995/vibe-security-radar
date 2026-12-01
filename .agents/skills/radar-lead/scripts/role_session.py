@@ -28,9 +28,8 @@ CODEX_FLAGS = [
 ]
 CHECKPOINT_NOTE = (
     "Checkpoint from the leader: {minutes} minutes have passed and {missing} is not written yet. "
-    "Stop opening new lines of research now. Write REPORT.md from what your receipts already show, "
-    "derive record.json and research.json from it (record unfinished routes as unfinished work), "
-    "write SUMMARY.md, and run lint and the strict gate."
+    "Finish in the delivery format specified in your assignment, using your retained receipts. "
+    "Record unfinished questions and run the checks required for your role."
 )
 
 
@@ -115,14 +114,19 @@ def main(args_list=None) -> int:
     deadline = start + args.timeout
     status = {"model": args.model, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start))}
     watch = Watch(args.loop_limit)
-    late = lambda: bool(missing(args.out, args.require))
+    case_file = args.out.parent / "case.json" if args.out else None
+    draft_checkpoint = (case_file and case_file.is_file() and args.require == ["REPORT.md", "record.json"]
+                        and json.loads(case_file.read_text()).get("single_draft"))
+    def checkpoint_missing():
+        return missing(args.scratch, ["submission.json"]) if draft_checkpoint else missing(args.out, args.require)
+
     tail = ["-m", args.model, "--json", "--output-last-message", str(reply)]
     with (args.scratch / "session.log").open("a") as log:
-        checkpoint = (start + args.checkpoint_minutes * 60, late) if args.out else None
+        checkpoint = (start + args.checkpoint_minutes * 60, checkpoint_missing) if args.out else None
         code, reason = run([args.codex, "exec", *CODEX_FLAGS, *tail, "-"], prompt, events, log, watch,
                            deadline, checkpoint)
         if reason == "checkpoint" and watch.thread:
-            gone = missing(args.out, args.require)
+            gone = checkpoint_missing()
             status["checkpoint"] = {"minutes": args.checkpoint_minutes, "missing": gone}
             note = CHECKPOINT_NOTE.format(minutes=int(args.checkpoint_minutes), missing=", ".join(gone))
             code, reason = run([args.codex, "exec", "resume", *CODEX_FLAGS, *tail, watch.thread, "-"],

@@ -37,12 +37,8 @@ the case, your directory, a scratch directory and the time budget.
    lists every local object that carries the causal content.
 6. **Stop when answered.** End each question when evidence answers it or its bounded probe
    is exhausted; name the observation that would close any remaining gap.
-7. **Write and check.** Write `REPORT.md` first, organized by the four questions, then
-   derive `record.json` and `research.json`. Read them back, make them agree, and run
-   `radar_case.py lint` and the strict record gate.
-8. **Hand off.** Write `SUMMARY.md` (the answer to each question, open questions, execution
-   failures) and reply with it only. The leader seals your directory; submission is not
-   acceptance.
+7. **Deliver and check.** Follow the writing mode in the assignment and the submission
+   reference. Keep receipts, run the existing checks and reply with `SUMMARY.md`.
 
 Work in your own session; do not start further subagents. A crash, timeout or empty
 response is an execution failure, never an evidence gap.

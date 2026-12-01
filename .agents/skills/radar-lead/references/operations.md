@@ -55,7 +55,7 @@ sessions spend their budget on 100k-token responses: 8 of 8 delivered at `xhigh`
 1M), and no MCP servers, sub-agents, goals or image generation (their tool schemas cost about 31k
 tokens per request). It stops a session that repeats the same tool call 12 times in a row (GLM
 sessions looped on one command for up to an hour). If the session has not written REPORT.md and
-record.json after 30 minutes, it resumes the same session once with a finish-now note; sessions
+record.json after 30 minutes (the working scratch draft in a single-draft run), it resumes the same session once with a finish-now note; sessions
 that wrote REPORT.md early delivered 22 of 24 times, those that did not 12 of 40. The timeout stays
 75 minutes. The prompt goes in on stdin
 so no session can read another's assignment from the process list. `curl -s http://127.0.0.1:3425/v1/models` shows what the gateway serves.

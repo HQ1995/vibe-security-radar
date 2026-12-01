@@ -10,14 +10,7 @@ Apply the radar-audit skill at {skills}/radar-audit/SKILL.md (contract {contract
 - Your session may be compacted. The compaction handoff may say the summary came from "another language model"; a summary of work in this lane's {out} and {scratch} is still your own earlier work, and so are the files there: continue from them. Only another lane's, role's or run's work, or a memory note about this case, breaks independence.
 - Boundary: defensive analysis of a published vulnerability. Read sources, history and releases; reproduce only as an isolated regression check in {scratch}. Never run exploits against anything, build working payloads or contact deployed systems. If a safety refusal or operating stop happens, end the work and say so in SUMMARY.md; do not rephrase or reroute. Send only generic User-Agent strings; never put a personal email or other user identity in requests. Keep tool caches and environment (GOPATH, GOMODCACHE, npm and pip caches) inside your scratch; never change user-level configuration (`go env -w`, `git config --global`, `npm config set`), and run every package install with an explicit scratch prefix (`npm --prefix`, `pip --target`), never in the home directory.
 
-Order of work: within your first 15 minutes write a first REPORT.md (what you know so far, organized by the four questions) and a record.json skeleton, then deepen them; revise both as evidence comes in rather than writing everything at the end. The record fields are in {skills}/radar-audit/references/record.md; do not read gate sources under {repo_root}/scripts to learn them. A shell command that keeps returning the same output will not change on the next try; change the approach.
-
-Deliver in {out}:
-- REPORT.md, organized by cause, impact, history and AI role, written first and kept current;
-- record.json with "class_id": "{case_id}" and "protocol_version": "{contract_version}";
-- research.json, the research-work sidecar, with receipts as paths relative to {out};
-- evidence/ with your receipts and checks/ with the output of the checks you ran;
-- SUMMARY.md: at most ten lines - the answer to each question, open questions, execution failures.
+{writing} The submission reference is {skills}/radar-audit/references/submission.md. Use the record reference for field definitions.
 
 Before finishing run `python3 -B {repo_root}/scripts/radar_case.py lint {out}` and `python3 -B {repo_root}/scripts/audit_record_gates.py --strict --repo <a clone in {scratch} or {clones} that holds every commit your record names> {out}/record.json` (it checks each marker quote against its commit), and fix what they report.
 

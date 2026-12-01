@@ -20,6 +20,7 @@ import uuid
 
 import claims
 import ledger_store
+import radar_submission
 from audit_envelope import status_of_verdict
 from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, load_record
 from audit_reduction_gate import RESEARCH_CONTRACT, check_delivery, check_research_work, digest
@@ -72,6 +73,11 @@ def cases(run: str) -> list[Path]:
 
 def roster() -> dict[str, list[str]]:
     return read(MODELS)
+
+
+def auditor_model(name: str) -> str:
+    return {'group/auto-deepseek-v4-1-flash': 'auto/deepseek-v4.1-flash',
+            'group/auto-claude-haiku-5-5': 'auto/claude-haiku-5-5'}.get(name, name)
 
 
 def lanes_of(info: dict) -> list[str]:
@@ -168,7 +174,7 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
 
 
 def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = True,
-            auditors: int = 2) -> list[dict]:
+            auditors: int = 2, single_draft: bool = False) -> list[dict]:
     if auditors < 2:
         raise ValueError('independent research needs at least two auditors')
     if auditors > len(roster()['auditor']):
@@ -180,8 +186,10 @@ def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = Tr
         if root.exists():
             raise ValueError('directory exists without run.json; choose a new run name')
         root.mkdir(parents=True)
-        write(root / 'run.json', {'run': run, 'leader': leader, 'cutoff': cutoff, 'created_at': now()})
+        write(root / 'run.json', {'run': run, 'leader': leader, 'cutoff': cutoff, 'created_at': now(), 'single_draft': single_draft})
     meta = read(root / 'run.json')
+    if single_draft and not meta.get('single_draft'):
+        raise ValueError('start a new run to try single-draft delivery')
     if meta['leader'] != leader:
         raise ValueError('a run keeps its leader')
     known = {read(c / 'case.json')['class_id'] for c in cases(run)}
@@ -200,7 +208,7 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int) ->
     current = ledger(case, 'get', class_id)
     row = current['row']
     info = {'run': meta['run'], 'key': case.name, 'class_id': class_id, 'advisory_ids': row['advisory_ids'],
-            'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(),
+            'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(), 'single_draft': meta.get('single_draft', False),
             'base': {'revision': current['revision'], 'change_set_id': current['change_set_id'],
                      'row_sha256': ledger_store.sha256(ledger_store.raw_row(row))},
             'lanes': [f'auditor{n}' for n in range(1, auditors + 1)], 'prepared_at': now(), 'roles': {}}
@@ -242,6 +250,8 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
     if model not in allowed:
         raise ValueError(f'{role} must use a model from models.json: {allowed}')
     taken = {info['roles'][lane]['model'] for lane in lanes if lane != role and lane in info['roles']}
+    # Cases already in flight may record either gateway spelling of the same model.
+    taken = {auditor_model(name) for name in taken}
     if kind == 'auditor' and model in taken:
         free = [m for m in allowed if m not in taken]
         raise ValueError(f'another auditor of this case already uses {model}; unused: {free}')
@@ -249,7 +259,13 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
         raise ValueError('seal both auditor lanes first')
     if role == 'reviewer' and not (case / 'gate.json').exists():
         raise ValueError('check the adjudication first')
-    values = {'role': role, 'case_id': info['class_id'], 'advisory_ids': ', '.join(info['advisory_ids']),
+    writing = ("Within 15 minutes start submission.json in your own scratch directory. "
+               "Maintain one draft throughout. Follow Single-draft delivery in the submission reference. "
+               "Render into your role directory before the checks. Reply with the generated SUMMARY.md."
+               if info.get('single_draft') else
+               "Use the standard report-first delivery in the submission reference. Start REPORT.md "
+               "and a record.json skeleton within 15 minutes. Reply with SUMMARY.md.")
+    values = {'writing': writing, 'role': role, 'case_id': info['class_id'], 'advisory_ids': ', '.join(info['advisory_ids']),
               'repo': info.get('repo') or 'not recorded', 'case': case, 'run_dir': root, 'inputs': case / 'inputs',
               'out': case / role, 'scratch': case / 'scratch' / role, 'clones': CLONES, 'skills': SKILLS,
               'repo_root': REPO, 'cutoff': info['cutoff'], 'contract_version': CONTRACT_VERSION,
@@ -291,6 +307,17 @@ def lint(directory: Path, class_id: str) -> list[str]:
             problems.append(f'{directory.name}: {label}: missing or changed {item["path"]}')
 
     errors, _, _, _ = check_research_work(research.get('research', research), class_id, receipt)
+    submitted = directory / 'submission.json'
+    info_path = directory.parent / 'case.json'
+    if not submitted.exists() and info_path.is_file() and read(info_path).get('single_draft'):
+        problems.append(f'{directory.name}: render the single-draft submission first')
+    if submitted.exists():
+        try:
+            outputs = radar_submission.documents(read(submitted), directory.name == 'adjudicator')
+            problems.extend(f'{directory.name}: {name} differs from submitted draft' for name, body in outputs.items()
+                            if not (directory / name).is_file() or (directory / name).read_bytes() != body.encode())
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            problems.append(f'{directory.name}: invalid submitted draft: {exc}')
     return problems + [f'{directory.name}: {error}' for error in errors]
 
 
@@ -704,6 +731,9 @@ def main() -> int:
     p.add_argument('--cutoff', default=now())
     p.add_argument('--no-fetch', action='store_true')
     p.add_argument('--auditors', type=int, default=2)
+    p.add_argument('--single-draft', action='store_true')
+    p = sub.add_parser('render')
+    p.add_argument('directory', type=Path)
     p = sub.add_parser('prompt')
     p.add_argument('--run', required=True)
     p.add_argument('--case', required=True)
@@ -732,20 +762,27 @@ def main() -> int:
     try:
         if args.action == 'prepare':
             result = prepare(args.run, args.manifest, args.leader, args.cutoff, fetch=not args.no_fetch,
-                             auditors=args.auditors)
+                             auditors=args.auditors, single_draft=args.single_draft)
         elif args.action == 'prompt':
             print(prompt(args.run, args.case, args.role, args.model, args.host))
             return 0
+        elif args.action in ('render', 'seal', 'check', 'reopen'):
+            case = args.directory.resolve().parent if args.action == 'render' else case_dir(args.run, args.case)
+            with (case / '.prompt.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if args.action == 'render':
+                    directory = args.directory.resolve()
+                    result = radar_submission.render(directory, case / 'scratch' / directory.name / 'submission.json')
+                elif args.action == 'seal':
+                    result = seal(args.run, args.case)
+                elif args.action == 'check':
+                    result = check(args.run, args.case, args.dry_run)
+                else:
+                    result = reopen(args.run, args.case)
         elif args.action == 'lint':
             directory = args.directory.resolve()
             problems = lint(directory, read(directory.parent / 'case.json')['class_id'])
             result = {'directory': str(directory), 'problems': problems}
-        elif args.action == 'seal':
-            result = seal(args.run, args.case)
-        elif args.action == 'check':
-            result = check(args.run, args.case, args.dry_run)
-        elif args.action == 'reopen':
-            result = reopen(args.run, args.case)
         elif args.action == 'compare':
             result = compare(args.run, args.case)
         elif args.action == 'land':

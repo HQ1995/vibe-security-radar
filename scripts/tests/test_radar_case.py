@@ -422,3 +422,72 @@ def test_a_folded_duplicate_does_not_hold_landing(tmp_path, monkeypatch):
     export.write_text(''.join(json.dumps(r) + '\n' for r in rows))
     monkeypatch.setattr(ledger_store, 'DEFAULT_LEDGER', export)
     assert radar_case.duplicate_tps(rows[0]) == ['alias-c']
+
+
+def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    snapshot = tmp_path / "ledger.jsonl"
+    def export():
+        snapshot.write_text("".join(json.dumps(v["row"]) + "\n" for v in fake.rows.values()))
+    export()
+    out = tmp_path / "draft"
+    cutoff = "2026-10-14T00:00:00Z"
+    radar_pass.freeze(out, snapshot, cutoff, 1)
+    assert radar_pass.progress(out, snapshot)["by_state"] == {"UNSTARTED": 2}
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text("alias-a\n")
+    radar_case.prepare("draft-0001", manifest, "leader", "2026-10-14T00:00:00Z",
+                       fetch=False, single_draft=True)
+    case = radar_case.case_dir("draft-0001", "001")
+
+    def submit(role, model):
+        prompt = radar_case.prompt("draft-0001", "001", role, model)
+        assert "Maintain one draft" in prompt
+        directory = case / role
+        evidence = directory / "evidence" / "source.txt"
+        evidence.parent.mkdir()
+        evidence.write_text("Neutral fixture receipt\n")
+        receipt = {"path": "evidence/source.txt", "sha256": digest(evidence)}
+        work = {d: {"finding": "Fixture observation.", "evidence_grade": "BOUND", "work_state": "COMPLETE",
+                    "missing_fact": None, "routes": [], "next_permitted_route": None, "evidence": [receipt]}
+                for d in WORK_DIMENSIONS}
+        draft = {"record": record("alias-a"), "research": work}
+        if role == "adjudicator":
+            draft["decision"] = {"status": "ACCEPTED", "basis": "Checked the fixture.",
+                                 "reviewed_dimensions": list(RESEARCH_FIELDS), "evidence": [receipt],
+                                 "resolutions": {}}
+        path = case / "scratch" / role / "submission.json"
+        path.write_text(json.dumps(draft))
+        radar_case.radar_submission.render(directory, path)
+        assert not radar_case.lint(directory, "alias-a")
+        draft["execution_notes"] = "One collection attempt timed out."
+        path.write_text(json.dumps(draft))
+        radar_case.radar_submission.render(directory, path)
+        assert draft["execution_notes"] in (directory / "SUMMARY.md").read_text()
+        return path
+
+    draft = submit("auditor1", "model-a")
+    submit("auditor2", "model-b")
+    path = case / "auditor1" / "SUMMARY.md"
+    generated = path.read_bytes()
+    path.write_text("Operating stop.")
+    with pytest.raises(ValueError, match="preserve"):
+        radar_case.radar_submission.render(path.parent, draft)
+    assert radar_case.seal("draft-0001", "001")["phase"] == "HOLD"
+    path.write_bytes(generated)
+    assert radar_case.seal("draft-0001", "001")["phase"] == "SEALED"
+    with pytest.raises(ValueError, match="sealed"):
+        radar_case.radar_submission.render(path.parent, draft)
+    submit("adjudicator", "model-strong")
+    assert radar_case.check("draft-0001", "001", dry_run=True)["ready"]
+    assert radar_case.check("draft-0001", "001")["phase"] == "CHECKED"
+    review(case)
+    assert radar_pass.progress(out, snapshot)["by_state"] == {"REVIEW_ACCEPTED": 1, "UNSTARTED": 1}
+    assert radar_case.land("draft-0001")[0]["phase"] == "LANDED"
+    assert fake.rows["alias-a"]["row"]["status"] == "FALSE_POSITIVE"
+    export()
+    assert radar_pass.progress(out, snapshot)["verified_and_landed"] == 1
+    fake.rows["alias-a"]["row"]["repo"] = "changed/project"
+    export()
+    assert radar_pass.progress(out, snapshot)["by_state"] == {"NEEDS_RECHECK": 1, "UNSTARTED": 1}

@@ -46,6 +46,16 @@ Start a new run with about five cases and inspect them before scaling.
 python3 scripts/radar_case.py prepare --run <run> --manifest <file> --leader <you> --cutoff <source cutoff UTC>
 ```
 
+For a writing pilot, add `--single-draft` when creating the run. Each researcher edits
+one draft and renders its delivery. The reviewer, evidence requirements and landing checks
+use the existing protocol. For a full pass, check the export against Neon, then run
+`python3 scripts/radar_pass.py freeze <pass-directory> --cutoff <source-cutoff>`.
+Each generated manifest is one batch. Use its filename stem as the run name with
+`prepare --single-draft` and the frozen cutoff. Start as many cases as the host can
+support. `python3 scripts/radar_pass.py status <pass-directory>` checks current
+reviews and landings against the frozen denominator and the current verified export.
+A reviewed evidence gap stays visible until the missing question can be answered.
+
 It claims each case, retains its advisory records as the neutral packet and records the
 repository commit that carries the contract. A case another owner holds stays `FOREIGN_HOLD`.
 Each case gets two independent auditors; add `--auditors N` (up to the number of auditor

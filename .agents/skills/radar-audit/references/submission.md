@@ -1,5 +1,28 @@
 # Submission
 
+Both writing modes deliver the same role files and run the same checks. For an operating
+stop or a missing input, write the handoff directly to `SUMMARY.md` and stop.
+
+## Single-draft delivery
+
+When the assignment selects this mode, keep one `submission.json` in your own scratch
+directory. Start it within 15 minutes. Its top-level fields are:
+
+- `record`: the complete record object from the record reference.
+- `research`: the six dimension entries from the research-work reference. Put each finding,
+  scope, uncertainty, route and receipt here once.
+- `decision`: the decision object from the decisions reference, for the adjudicator only.
+- `execution_notes`: optional text retaining execution problems or handoff qualifications.
+
+Use `python3 -B scripts/radar_case.py render <your output directory>` to render the four
+delivery files and the adjudicator's decision. The command also retains the submitted source.
+The handoff gives the verdict, evidence boundaries, open questions and execution notes;
+the report carries the four answers. Edit the scratch draft and render again for corrections. Review the generated report and
+run the checks below. Put extended reasoning and counterevidence in the research findings.
+Existing handwritten deliverables are preserved.
+
+## Standard report-first delivery
+
 What each auditor and the adjudicator deliver, in the directory their assignment owns:
 
 1. Save receipts in `evidence/` as you go: command or URL, repository and full object SHA or
@@ -11,7 +34,7 @@ What each auditor and the adjudicator deliver, in the directory their assignment
    documents into shell strings. After a write failure, inspect the files before continuing.
 3. Receipts inside `research.json` (and the adjudicator's `decision.json`) are
    `{"path", "sha256"}`, with paths relative to your directory.
-4. Run the checks and keep their output in `checks/`:
+4. For either writing mode, run these checks and keep their output in `checks/`:
    - `python3 -B scripts/radar_case.py lint <your directory>`: required files, class ID,
      protocol version, the research-work sidecar and its receipts;
    - `python3 -B scripts/audit_record_gates.py --strict <your directory>/record.json`, and

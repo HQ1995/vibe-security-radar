@@ -37,11 +37,8 @@ supplies the case, the sealed lane paths, your directory and the time budget.
 6. **Decide**: `ACCEPTED` when the whole chain is supported, `BLOCKED` when a decisive fact
    is still unknown after its bounded probe (name it and the next question). Keep an
    unknown AI role separate from an established mechanism or repair.
-7. **Deliver together**: `REPORT.md`, the accepted `record.json`, `research.json` and
-   `decision.json`. Read them back, replace superseded statements, and run
-   `radar_case.py check --dry-run` until it reports ready (or outcome BLOCKED).
-8. **Hand off**: write `SUMMARY.md` (decisions per question, what changed relative to the
-   lanes, questions still open with their next owner) and reply with it only.
+7. **Deliver and check.** Follow the writing mode in the assignment and the submission
+   reference. Keep receipts, run the existing checks and reply with `SUMMARY.md`.
 
 Work in your own session; do not start further subagents. A follow-up that returns to you is a labeled
 continuation of the same case, not a new blind audit.
