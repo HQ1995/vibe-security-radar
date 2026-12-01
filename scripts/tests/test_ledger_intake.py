@@ -507,3 +507,23 @@ class IntakeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_public_id_lookup_preserves_one_case_and_refuses_ambiguous_ownership(capsys):
+    public_id = "GHSA-r7j2-9m2h-fq95"
+    canonical = {"class_id": "alias-real", "advisory_ids": ["CVE-2025-62813", public_id],
+                 "status": "FALSE_POSITIVE", "evidence": "text with an escaped NUL \0"}
+    duplicate = dict(canonical, class_id="alias-duplicate", duplicate_of_class_id="alias-real")
+    db = Mock()
+    rows = [(4, "change", json.dumps(r)) for r in (canonical, duplicate)]
+    db.execute.return_value = Result(rows)
+    from contextlib import nullcontext
+    import pytest
+    with patch.object(store, "connect", return_value=nullcontext(db)):
+        for identifier in canonical["advisory_ids"]:
+            store.get_row(identifier)
+            assert json.loads(capsys.readouterr().out)["row"] == canonical
+            assert db.execute.call_args.args[1] == (identifier,)
+        db.execute.return_value = Result(rows + [(2, "other", json.dumps(dict(canonical, class_id="other")))])
+        with pytest.raises(SystemExit, match="ambiguous advisory"):
+            store.get_row(public_id)

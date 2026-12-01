@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import json
 import os
 import re
@@ -224,6 +225,49 @@ def check_record(record: dict) -> list[str]:
     return problems
 
 
+def check_withdrawal_review(record: dict) -> list[str]:
+    """Check the issuer decision and its effect on the shared claim for each retired ID."""
+    items = record.get("advisory_aliases")
+    states = {str(a.get("id")).upper(): str(a.get("state")).upper()
+              for a in (items if isinstance(items, list) else []) if isinstance(a, dict)}
+    retired = {alias for alias, state in states.items() if state in DEAD_DISPOSITIONS}
+    if retired or str(record.get("advisory_disposition")).upper() in DEAD_DISPOSITIONS:
+        ids = official_ids(record)
+        if not ids or not set(ids) <= states.keys() or states.get(ids[0]) != record.get("advisory_disposition"):
+            return ["withdrawal review needs the source state of every confirmed case identifier"]
+    reviews = record.get("withdrawal_review", {})
+    if not isinstance(reviews, dict) or set(reviews) != retired:
+        return ["withdrawal_review must cover each rejected, withdrawn or duplicate identifier"]
+    assessments = set()
+    for alias, entry in reviews.items():
+        if not isinstance(entry, dict) or any(not isinstance(entry.get(k), str) or not entry[k].strip()
+                                              for k in ("issuer", "reason", "case_effect", "assessment")):
+            return [f"{alias}: withdrawal_review needs the issuer, reason, assessment and case_effect"]
+        assessment = entry["assessment"]
+        if assessment not in {"claim_refuted", "identifier_only", "undetermined"}:
+            return [f"{alias}: invalid withdrawal assessment"]
+        assessments.add(assessment)
+        if entry.get("date", "") is not None:
+            try:
+                date.fromisoformat(entry.get("date", ""))
+            except (ValueError, TypeError):
+                return [f"{alias}: withdrawal date must be an ISO date or explicit null"]
+        replacements = entry.get("replaced_by")
+        if not isinstance(replacements, list) or any(not isinstance(i, str) or not OFFICIAL_ID.fullmatch(i)
+                                                     or i.upper() == alias for i in replacements):
+            return [f"{alias}: replaced_by must list the official replacement IDs"]
+        pins = entry.get("sources")
+        if not isinstance(pins, list) or not pins or not all(
+            isinstance(pin, dict) and isinstance(pin.get("url"), str) and pin["url"].startswith("https://")
+            and re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256", ""))) for pin in pins
+        ):
+            return [f"{alias}: withdrawal review needs primary source URLs and SHA-256 receipts"]
+    if (record.get("verdict") == "FALSE_POSITIVE" and record.get("false_positive_ground") == "ADVISORY_REJECTED_ALIAS"
+            and "claim_refuted" not in assessments):
+        return ["identifier retirement alone cannot refute the shared case"]
+    return []
+
+
 def check_record_strict(record: dict) -> list[str]:
     cid = str(record.get("class_id") or "?")
     verdict = record.get("verdict")
@@ -242,10 +286,6 @@ def check_record_strict(record: dict) -> list[str]:
         problems.append(
             f"{cid}: strict: advisory_disposition must be one of "
             f"{sorted(DISPOSITIONS)} (Step 0 check)"
-        )
-    elif disposition in DEAD_DISPOSITIONS and verdict != "FALSE_POSITIVE":
-        problems.append(
-            f"{cid}: strict: advisory is {disposition} but verdict is {verdict}"
         )
 
     granularity = need("bic_granularity").upper()
@@ -439,16 +479,6 @@ def check_record_strict(record: dict) -> list[str]:
             for alias in (aliases if isinstance(aliases, list) else [])
         ):
             problems.append(f"{cid}: strict: keyed advisory disposition must agree with advisory_aliases")
-    if (
-        verdict == "FALSE_POSITIVE"
-        and need("false_positive_ground").upper() == "ADVISORY_REJECTED_ALIAS"
-        and disposition not in DEAD_DISPOSITIONS
-    ):
-        problems.append(
-            f"{cid}: strict: ADVISORY_REJECTED_ALIAS requires the keyed advisory "
-            "to be REJECTED, WITHDRAWN or DUPLICATE; a live alias is not refuted by another alias"
-        )
-
     aliases = record.get("advisory_aliases")
     if not isinstance(aliases, list) or not aliases:
         problems.append(
@@ -471,6 +501,13 @@ def check_record_strict(record: dict) -> list[str]:
             if alias_id in alias_states and alias_states[alias_id] != alias_state:
                 problems.append(f"{cid}: strict: advisory_aliases has conflicting states for {alias_id}")
             alias_states[alias_id] = alias_state
+
+        if (verdict == "FALSE_POSITIVE" and need("false_positive_ground") == "ADVISORY_REJECTED_ALIAS"
+                and not DEAD_DISPOSITIONS.intersection(alias_states.values())):
+            problems.append(f"{cid}: strict: exclusion requires a withdrawn, rejected or duplicate source")
+
+    if "withdrawal_review" in record:
+        problems.extend(check_withdrawal_review(record))
 
     if verdict in CLOSED and not need("remaining_gap") and not residual_denied(record):
         text = judgment_text(record)

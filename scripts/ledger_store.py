@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from audit_envelope import status_of_verdict, violations
-from audit_record_gates import CURRENT_PROTOCOL, check_marker_evidence, check_record, check_record_strict
+from audit_record_gates import CURRENT_PROTOCOL, check_withdrawal_review, check_marker_evidence, check_record, check_record_strict
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LEDGER = ROOT / "artifacts/ledger.jsonl"
@@ -341,15 +341,31 @@ def export_jsonl_incremental(path: Path, *, force: bool = False) -> bool:
     return True
 
 
+def advisory_rows(conn, public_id: str):
+    rows = conn.execute(
+        """
+        SELECT revision, change_set_id, raw_json FROM ledger_rows
+        WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(advisory_ids) AS ids(id)
+                      WHERE upper(ids.id) = upper(%s))
+        ORDER BY class_id
+        """, (public_id,),
+    ).fetchall()
+    return [row for row in rows if not json.loads(row[2]).get("duplicate_of_class_id")]
+
+
 def get_row(class_id: str) -> None:
     with connect() as conn:
-        found = conn.execute(
-            """
-            SELECT revision, change_set_id, raw_json
-            FROM ledger_rows WHERE class_id = %s
-            """,
-            (class_id,),
-        ).fetchone()
+        if PUBLIC_INTAKE_ID.fullmatch(class_id):
+            matches = advisory_rows(conn, class_id)
+            if len(matches) > 1:
+                ids = ", ".join(json.loads(raw)["class_id"] for _, _, raw in matches)
+                raise SystemExit(f"ambiguous advisory {class_id} on canonical rows {ids}; verify the source identity")
+            found = matches[0] if matches else None
+        else:
+            found = conn.execute(
+                "SELECT revision, change_set_id, raw_json FROM ledger_rows WHERE class_id = %s",
+                (class_id,),
+            ).fetchone()
     if not found:
         raise SystemExit(f"class_id not found: {class_id}")
     revision, change_set, raw = found
@@ -407,6 +423,9 @@ def read_patches(path: Path, *, require_assessments: bool) -> list[dict]:
                 raise SystemExit(f"{path}:{number}: finalize requires causal_research")
             if status_of_verdict(accepted.get("verdict")) != item["row"]["status"]:
                 raise SystemExit(f"{path}:{number}: causal_research verdict must match status")
+            withdrawal_errors = check_withdrawal_review(accepted)
+            if withdrawal_errors:
+                raise SystemExit(f"{path}:{number}: " + "; ".join(withdrawal_errors))
             if accepted["verdict"] in AI_STATUSES | {"FALSE_POSITIVE"}:
                 if accepted.get("protocol_version") != CURRENT_PROTOCOL or accepted.get("class_id") != class_id:
                     raise SystemExit(f"{path}:{number}: research must identify this case and current protocol")
@@ -715,6 +734,7 @@ def apply_updates(
         {assessment for item in patches for assessment in item.get("assessment_ids", [])}
     )
     with connect(write=True) as conn:
+        added_ids = set()
         conn.execute(
             """
             INSERT INTO ledger_change_sets(
@@ -740,7 +760,12 @@ def apply_updates(
                 raise RuntimeError(
                     f"revision conflict for {class_id}: expected {expected}, current {current[0]}"
                 )
-            validate_update(json.loads(current[1]), row, maintenance=not require_assessments)
+            old = json.loads(current[1])
+            validate_update(old, row, maintenance=not require_assessments)
+            if not row.get("duplicate_of_class_id"):
+                prior_ids = set() if old.get("duplicate_of_class_id") else {i.upper() for i in old["advisory_ids"]}
+                added_ids.update(i.upper() for i in row["advisory_ids"]
+                                 if PUBLIC_INTAKE_ID.fullmatch(i) and i.upper() not in prior_ids)
             assessment_ids = sorted(set(item.get("assessment_ids", [])))
             if assessment_ids:
                 found = conn.execute(
@@ -793,6 +818,11 @@ def apply_updates(
             ).rowcount
             if changed != 1:
                 raise RuntimeError(f"concurrent update for {class_id}")
+        for alias in sorted(added_ids):
+            # Intake already excludes concurrent writers; serialize two corrections adding the same alias.
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (alias,))
+            if len(advisory_rows(conn, alias)) > 1:
+                raise ValueError(f"new canonical alias {alias} is already assigned to another case")
         conn.execute(
             "UPDATE ledger_change_sets SET committed_at = now() WHERE change_set_id = %s",
             (change_set,),
@@ -1260,7 +1290,7 @@ def build_parser() -> argparse.ArgumentParser:
     hist_export.add_argument("--out", type=Path, default=DEFAULT_HISTORY)
     hist_export.add_argument("--force", action="store_true")
     get = sub.add_parser("get")
-    get.add_argument("class_id")
+    get.add_argument("class_id", help="ledger class ID or confirmed CVE/GHSA identifier")
     patch = sub.add_parser("apply")
     patch.add_argument("file", type=Path)
     patch.add_argument("--actor", required=True)

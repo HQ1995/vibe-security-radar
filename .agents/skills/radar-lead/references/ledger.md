@@ -35,6 +35,10 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
 
 - `class_id` is the immutable advisory-cluster key. `advisory_ids` only grow; a write that
   removes one is rejected.
+- `ledger_store.py get <CVE-or-GHSA>` resolves a confirmed identifier to the same
+  canonical row and status. An ambiguous identifier needs source reconciliation.
+  Source lifecycle values belong in `causal_research.advisory_aliases`; issuer
+  rationales and replacement links belong in `causal_research.withdrawal_review`.
 - `status`: `UNANALYZED`, `PARTIALLY_ANALYZED`, or terminal `AI_ROOT_CAUSE`,
   `AI_CODE_FLAWED`, `NOT_AI`, `BLOCKED`, `FALSE_POSITIVE`.
   `EVIDENCE_GAP` is an audit verdict; it lands as `BLOCKED`.

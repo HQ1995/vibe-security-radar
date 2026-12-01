@@ -36,6 +36,39 @@ def freeze(out, ledger, cutoff, batch_size):
     return {k: v for k, v in meta.items() if k != "batches"} | {"batches": len(meta["batches"])}
 
 
+def reviewed_followup(directory, info, landed, previous, current):
+    """Verify a reviewed revision against the ledger history saved at readback."""
+    path = directory / "land/followup-history.json"
+    if not path.is_file() or not current or current["status"] != previous["status"]:
+        return False
+    history = case.read(path)
+    if history["class_id"] != info["class_id"] or not current.get("causal_research", {}).get("withdrawal_review"):
+        return False
+    if len(history["versions"]) < 2:
+        return False
+    before, after = history["versions"][-2:]
+    if (before["revision"] != landed["revision"] or before["row"] != previous
+            or before["change_set_id"] != landed["change_set_id"]
+            or after["revision"] != before["revision"] + 1 or after["row"] != current
+            or after["checksum"] != ledger_store.sha256(ledger_store.raw_row(current))):
+        return False
+    owners = {case.auditor_model(role["model"]) for name, role in info["roles"].items()
+              if name in {"reviewer", "adjudicator"}}
+    for assessment in history["assessments"]:
+        if (assessment["assessment_id"] not in after["source_assessment_ids"]
+                or assessment["base_ledger_revision"] != before["revision"]
+                or assessment["base_row_checksum"] != before["checksum"]
+                or assessment["metadata"].get("kind") != "withdrawal_review"
+                or case.auditor_model(assessment["model_name"]) not in owners):
+            continue
+        response = json.loads(assessment["raw_output"])
+        review = case.radar_focus.reply_object(response)
+        if (case.auditor_model(response.get("model")) == case.auditor_model(assessment["model_name"])
+                and review.get("decision") == "ACCEPT" and review.get("row_sha256") == after["checksum"]):
+            return True
+    return False
+
+
 def review_state(directory, info, state, current):
     review = case.review_of(directory)
     gate = case.read(directory / "gate.json")
@@ -65,8 +98,10 @@ def review_state(directory, info, state, current):
         return "REVIEW_ACCEPTED"
     patch = case.read(directory / "land/patch.jsonl")
     if ("reviewer" not in seal or not state.get("change_set_id")
-            or state["revision"] != patch["expected_revision"] + 1 or current != patch["row"]
+            or state["revision"] != patch["expected_revision"] + 1
             or state["status"] != patch["row"]["status"] or state["status"] == "BLOCKED"):
+        return "NEEDS_RECHECK"
+    if current != patch["row"] and not reviewed_followup(directory, info, state, patch["row"], current):
         return "NEEDS_RECHECK"
     return "VERIFIED_AND_LANDED"
 

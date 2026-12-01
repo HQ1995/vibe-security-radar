@@ -57,20 +57,16 @@ subsequently reviews all reports and completes unresolved research under
 
 ## Research steps
 
-0. **Advisory status.** Read the keyed advisory record itself (CVE JSON in cveawg, OSV,
-   GHSA) before the mechanism. State governs: a `REJECTED`, withdrawn or duplicate
-   keyed advisory is `FALSE_POSITIVE` and gets no mechanism work, and a live advisory
-   whose own text contradicts its label is not thereby dead. A dead alias does not
-   reject a live keyed advisory, and two identifiers for one vulnerability are not by
-   themselves a false positive. A refuted mechanism or wrong-product report needs
-   affirmative primary evidence and `false_positive_ground`; inability to establish the
-   mechanism is `EVIDENCE_GAP`, never proof of `FALSE_POSITIVE`. For a supported
-   FALSE_POSITIVE, causal introducer/repair fields are explicitly null (not applicable),
-   as the [record reference](record.md) defines; keep examined objects in evidence without assigning them
-   vulnerability roles. An excluded advisory's disposition does not change the verdict
-   of its broader live alias cluster. `radar_git.py github advisories` lists the
-   repository's published advisories, so a later advisory naming a residual of this
-   case's repair is not missed.
+0. **Advisory identity and withdrawal.** Match official identifiers and the underlying
+   claim. Give confirmed aliases one case verdict. Keep each source's lifecycle as
+   provenance. For a rejection, withdrawal or duplicate, retain the issuer's stated
+   reason, date and replacement IDs. Read the linked advisory's actual claim, follow
+   the replacement and check the product owner and reporter's explanations. Record
+   what was refuted, redirected or remains unresolved in `withdrawal_review`.
+   Continue the ordinary audit when only an identifier was retired. Use EVIDENCE_GAP
+   if the decisive facts remain unknown. A case-level FALSE_POSITIVE requires
+   affirmative evidence against the shared claim. Keep replacement links distinct
+   from confirmed aliases and attribute AI only to a supported causal change.
 
 1. **Cause.** Trigger → vulnerable code → security effect, with preconditions and
    counterevidence. Separate distinct mechanisms. Trace the real caller, validation

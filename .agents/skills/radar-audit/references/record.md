@@ -131,14 +131,23 @@ How the causal fields read:
   `ai_admissibility` binding the disclosure to the causal change. The Git check only
   checks the shape of this web evidence; the reducer must verify the saved source.
   Quoting a commit proves what it says, not the scope or causal relevance of AI use.
-- `false_positive_ground`: `ADVISORY_REJECTED_ALIAS` requires the keyed advisory's
-  disposition to be REJECTED, WITHDRAWN or DUPLICATE; `ADVISORY_MISATTRIBUTED` needs
-  primary evidence of a wrong-product/source binding; `MECHANISM_REFUTED` needs
-  affirmative evidence against the asserted vulnerable behavior. The legacy value
-  `EVIDENCE_INSUFFICIENT` remains readable in historical records with that last
-  meaning, but the current strict gate rejects it: new records use
-  `MECHANISM_REFUTED`. Missing evidence or an unfinished probe is EVIDENCE_GAP,
-  never a false-positive ground. Ordinary CVE/GHSA aliases are not rejected duplicates.
+- `withdrawal_review` is keyed by uppercase ID for every rejected, withdrawn or
+  duplicate source. Each entry has `issuer`, `date` (ISO date or null if unknown),
+  `reason`, `replaced_by` (list of official IDs, empty if none identified),
+  `assessment` (`claim_refuted`, `identifier_only` or `undetermined`),
+  `case_effect` (explain the scope, contrary sources and remaining uncertainty)
+  and `sources` (primary-source URL and SHA-256 objects with keys `url`, `sha256`).
+  Cite each retained source in the research sidecar so its bytes can be verified.
+  If the issuer gives no substantive rationale, record that limit and the sources
+  checked. Use the shared case verdict for all confirmed aliases.
+- `false_positive_ground`: `ADVISORY_REJECTED_ALIAS` requires primary evidence
+  that the issuer decision refutes the shared claim. An administrative replacement
+  leaves the surviving claim open to ordinary research. `ADVISORY_MISATTRIBUTED`
+  requires evidence of a wrong-product/source binding. `MECHANISM_REFUTED`
+  requires affirmative evidence against the asserted vulnerable behavior.
+  Missing decisive evidence yields EVIDENCE_GAP. The historical label
+  `EVIDENCE_INSUFFICIENT` is rejected for new false positives.
+
 - Every TP row binds its AI evidence to the BIC itself (`ai_on_bic` true and
   `ai_marker PRESENT` with `sha` equal to `introducer_sha`). For `AI_ROOT_CAUSE`
   the BIC is the change that first introduces the vulnerable behavior; for
@@ -175,8 +184,7 @@ Verdict rule, by the change that carries the defect:
 - `NOT_AI` — the causal object has a recovered named human/organization identity,
   no AI marker, and a contemporaneous disclosure-convention check. An absent marker
   alone, an unresolved identity, or a human carrier of unattributed member code is insufficient.
-- `FALSE_POSITIVE` — the advisory is rejected, withdrawn or a duplicate, or its
-  own basis does not describe vulnerable code (`false_positive_ground`).
+- `FALSE_POSITIVE` — affirmative evidence refutes the shared vulnerability claim (`false_positive_ground`).
 - `EVIDENCE_GAP` is the audit verdict for a missing decisive fact or upstream answer. When
   the adjudicator's decision is `BLOCKED` and the leader accepts the blocker as researched,
   the row lands with status `BLOCKED` and this record as its `causal_research`; its

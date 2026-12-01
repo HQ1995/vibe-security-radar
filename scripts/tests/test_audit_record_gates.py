@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from audit_record_gates import check_git_evidence, check_path, check_record, check_record_strict, check_text
+from audit_record_gates import check_git_evidence, check_path, check_record, check_record_strict, check_withdrawal_review, check_text
 
 AI_CASES = ("AI_ROOT_CAUSE", "AI_CODE_FLAWED")
 
@@ -264,13 +264,13 @@ def test_unknown_granularities_are_explicit_open_gaps_only():
         assert check_record_strict({k: v for k, v in gap.items() if k != field})
 
 
-def test_false_positive_ground_must_match_keyed_advisory():
+def test_exclusion_requires_a_retired_source():
     record = {
         **REFUTED,
         "false_positive_ground": "ADVISORY_REJECTED_ALIAS",
         "evidence": "The other alias was rejected; the keyed advisory remains active.",
     }
-    assert any("keyed advisory" in p for p in check_record_strict(record))
+    assert any("withdrawn, rejected or duplicate source" in p for p in check_record_strict(record))
     assert check_record_strict({
         **record, "advisory_disposition": "REJECTED",
         "advisory_aliases": [{"id": GOOD["advisory_ids"][0], "state": "REJECTED"}],
@@ -278,6 +278,25 @@ def test_false_positive_ground_must_match_keyed_advisory():
     refuted = {**record, "false_positive_ground": "MECHANISM_REFUTED",
                "evidence": "The disclosed symbol belongs to a different product."}
     assert check_record(refuted) + check_record_strict(refuted) == []
+
+
+@pytest.mark.parametrize("first", ["CVE-2025-12345", GOOD["advisory_ids"][0]])
+def test_withdrawal_is_about_the_shared_claim_in_either_id_order(first):
+    cve, ghsa = "CVE-2025-12345", GOOD["advisory_ids"][0]
+    states = {cve: "REJECTED", ghsa: "ACTIVE"}
+    detail = {"issuer": "CNA", "reason": "Replaced the identifier.", "date": None,
+              "case_effect": "The vendor confirms the claim under the replacement.",
+              "assessment": "identifier_only", "replaced_by": ["CVE-2025-12346"],
+              "sources": [{"url": "https://example.org/issuer", "sha256": "a" * 64}]}
+    record = {**REFUTED, "advisory_ids": [first, next(i for i in states if i != first)],
+              "advisory_disposition": states[first], "false_positive_ground": "ADVISORY_REJECTED_ALIAS",
+              "advisory_aliases": [{"id": k, "state": v} for k, v in states.items()],
+              "withdrawal_review": {cve: detail}}
+    assert any("alone cannot refute" in e for e in check_record_strict(record))
+    assert check_withdrawal_review({k: v for k, v in record.items() if k != "withdrawal_review"})
+    assert not check_record_strict({**record, "verdict": "EVIDENCE_GAP", "remaining_gap": "Authorship open"})
+    assert not check_record_strict({**record, "withdrawal_review": {cve: {**detail, "assessment": "claim_refuted",
+                                    "case_effect": "The vendor specifically refutes the published claim."}}})
 
 
 def test_refuted_mechanism_needs_no_invented_introducer_or_repair():

@@ -44,7 +44,10 @@ events and status, stops loops and times out stalled sessions. A safety refusal 
 operating stop ends the run.
 
 For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
-Send the assignment, field definitions and retained source fields in a fresh request.
+Send the assignment, field definitions and primary evidence in a fresh request.
+Include the GHSA claim, identifiers, references and review type, and the CNA reason
+and `replacedBy` field. Follow replacement records and cited upstream statements
+before closing a withdrawn case. Keep original bytes and their digests with the packet.
 Independent roles receive only neutral evidence. After sealing, the adjudicator and
 reviewer also receive the upstream reports identified by their assignment. Retain the
 request and raw response in the role's scratch directory, then import the response.

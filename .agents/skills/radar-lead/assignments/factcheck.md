@@ -1,5 +1,5 @@
 Independently check case {case_id} from the neutral primary documents in {inputs}.
-The first ID in {advisory_ids} is the keyed advisory. Check each alias separately.
+The first ID in {advisory_ids} is the keyed advisory. Give confirmed aliases one verdict. Check the lifecycle of each source.
 Read the verdict and attribution definitions in {skills}/radar-audit/references/record.md.
 Identify the change carrying the defect, the AI activity on it, the separate repair and
 the most important missing fact. A disclosure on the repair alone cannot establish AI causation.
@@ -13,5 +13,8 @@ missing_fact, basis (explain the source and what it establishes), evidence (none
 list of path and sha256 objects for the retained neutral inputs or your own evidence).
 When established, put the version-boundary fields from the record, identity_class,
 disclosure_convention and minimum_fix_set in a details object using their record keys.
+For a retired ID, compare the issuer, replacement and other sources. Explain their effect
+on the shared claim in basis. Put withdrawal_review in details, keyed by uppercase ID,
+with assessment from the record vocabulary and sorted uppercase replaced_by IDs.
 Use the record vocabulary. Never consult another role's work or previous verdicts.
 A safety refusal or operating stop ends the assignment. Report it to the leader.

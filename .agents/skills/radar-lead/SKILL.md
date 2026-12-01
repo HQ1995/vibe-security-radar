@@ -93,6 +93,8 @@ against primary evidence:
 - the parent of the claimed introducing change, under matched configuration and authority;
 - the real caller of the claimed repair and any material omitted route;
 - the object that carries each AI marker, and the activity it discloses;
+- that confirmed aliases share one case verdict and each withdrawal has an issuer rationale,
+  replacement check and case-level conclusion supported by the other primary sources;
 - that report, record, `impact` and `remaining_gap` agree.
 
 Check a parent, landing, release, carrier, PR or package claim by rerunning the matching

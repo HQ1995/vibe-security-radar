@@ -45,6 +45,11 @@ def documents(draft, adjudicator):
                 report.append(f"Open question: {entry['missing_fact']}")
         if not dimensions:
             report.extend(findings)
+    for alias, item in (record.get("withdrawal_review") or {}).items():
+        report.extend([f"## Withdrawal of {alias}", item["reason"], item["case_effect"]])
+        if item["replaced_by"]:
+            report.append("Replacement: " + ", ".join(item["replaced_by"]))
+        report.extend(pin["url"] for pin in item["sources"])
     for key in ("reasoning", "flaw_origin", "flip_condition"):
         if value := record.get(key):
             report.append(f"**{key}**: {value}")

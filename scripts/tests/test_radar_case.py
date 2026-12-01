@@ -659,3 +659,43 @@ def test_return_after_full_adjudication_keeps_the_prior_direct_review(env):
     assert radar_case.reopen('pilot', '001')['reopened'] == 2
     assert (first / 'review.json').read_text() == 'original direct review'
     assert (case / 'reviewer-v2/review.json').is_file()
+
+
+def test_pass_requires_bound_source_review_for_superseding_withdrawal(tmp_path):
+    import radar_pass
+    previous = {"status": "FALSE_POSITIVE"}
+    current = {**previous, "causal_research": {"withdrawal_review": {"CVE-2025-12345": {}}}}
+    checksum = ledger_store.sha256(ledger_store.raw_row(current))
+    before = {"revision": 3, "row": previous, "checksum": "prior", "change_set_id": "original"}
+    after = {"revision": 4, "row": current, "checksum": checksum, "source_assessment_ids": ["review"]}
+    review_text = json.dumps({"decision": "ACCEPT", "row_sha256": checksum, "basis": "Checked the issuer."})
+    response = {"model": "reviewer-model", "status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": review_text}]}]}
+    assessment = {"assessment_id": "review", "base_ledger_revision": 3, "base_row_checksum": "prior",
+                  "metadata": {"kind": "withdrawal_review"}, "model_name": "reviewer-model",
+                  "raw_output": json.dumps(response)}
+    info = {"class_id": "case", "roles": {"reviewer": {"model": "reviewer-model"}}}
+    history = {"class_id": "case", "versions": [before, after], "assessments": [assessment]}
+    (tmp_path / "land").mkdir()
+    def verified():
+        radar_case.write(tmp_path / "land/followup-history.json", history)
+        return radar_pass.reviewed_followup(tmp_path, info, before, previous, current)
+    assert verified()
+    after["source_assessment_ids"] = []
+    assert not verified()
+    after["source_assessment_ids"] = ["review"]
+    assessment["base_row_checksum"] = "elsewhere"
+    assert not verified()
+
+
+def test_neutral_packet_preserves_the_issuer_and_distributor_records(tmp_path):
+    def fetch(advisory, path, *, issuer=False):
+        body = {"replacedBy": ["CVE-2025-10001"]} if issuer else {"description": "Original claim"}
+        radar_case.write(path, body)
+        return {"file": path.name, "sha256": digest(path), "retained": True}
+    folder = tmp_path / "sources"
+    radar_case.neutral_packet(folder, {"class_id": "test", "advisory_ids": ["CVE-2025-10002", "GHSA-abcd-1234-5678"]},
+                              "2026-01-01", fetch)
+    entries = radar_case.read(folder / "SOURCES.json")["sources"]
+    assert [radar_case.read(folder / e["file"]) for e in entries] == [
+        {"description": "Original claim"}, {"replacedBy": ["CVE-2025-10001"]}, {"description": "Original claim"}]

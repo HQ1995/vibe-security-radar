@@ -25,7 +25,7 @@ import radar_focus
 import ledger_store
 import radar_submission
 from audit_envelope import status_of_verdict
-from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, load_record
+from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, check_withdrawal_review, load_record
 from audit_reduction_gate import RESEARCH_CONTRACT, check_delivery, check_research_work, digest
 from compare_slots import RESEARCH_FIELDS, research_differences_many
 
@@ -119,17 +119,21 @@ def ledger(case: Path, *args: str, structured: bool = True):
 def contract() -> dict:
     def git(*args):
         return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True).stdout.strip()
-    return {'version': CONTRACT_VERSION, 'commit': git('rev-parse', 'HEAD') or None,
+    return {'version': CONTRACT_VERSION, 'withdrawal_review': True, 'commit': git('rev-parse', 'HEAD') or None,
             'uncommitted_changes': bool(git('status', '--porcelain', '--', '.agents/skills', 'scripts'))}
 
 
-def fetch_advisory(advisory_id: str, path: Path) -> dict:
+def fetch_advisory(advisory_id: str, path: Path, *, issuer=False) -> dict:
     upper = advisory_id.upper()
     if upper.startswith('GHSA-'):
         url = 'https://api.github.com/advisories/' + advisory_id
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': GITHUB_API_VERSION}
         if os.environ.get('GITHUB_TOKEN'):
             headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
+        pause = 0.3
+    elif upper.startswith('CVE-') and issuer:
+        url = 'https://cveawg.mitre.org/api/cve/' + upper
+        headers = {'Accept': 'application/json'}
         pause = 0.3
     elif upper.startswith('CVE-'):
         url = 'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=' + upper
@@ -165,6 +169,9 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
         entry = (fetch(advisory, dest / f'{number:02d}-{advisory}.json') if fetch else
                  {'retained': False, 'note': 'not retained when the case was prepared; retrieve the official record yourself'})
         sources.append({'id': advisory, **entry})
+        if fetch and advisory.upper().startswith('CVE-'):
+            cna = fetch(advisory, dest / f'{number:02d}-{advisory}-CNA.json', issuer=True)
+            sources.append({'id': advisory, **cna})
     write(dest / 'SOURCES.json', {'cutoff': cutoff, 'sources': sources})
     (dest / 'README.md').write_text(
         f"# Case {row['class_id']}\n\n"
@@ -397,6 +404,8 @@ def lint(directory: Path, class_id: str) -> list[str]:
     if record.get('protocol_version') != CONTRACT_VERSION:
         problems.append(f'{directory.name}: record protocol_version must be {CONTRACT_VERSION}')
 
+    checked_hashes = set()
+
     def receipt(item, label):
         if not isinstance(item, dict) or set(item) != {'path', 'sha256'}:
             problems.append(f'{directory.name}: {label}: receipt needs exactly path and sha256')
@@ -404,10 +413,19 @@ def lint(directory: Path, class_id: str) -> list[str]:
         target = Path(item['path']) if Path(item['path']).is_absolute() else directory / item['path']
         if not target.is_file() or digest(target) != item['sha256']:
             problems.append(f'{directory.name}: {label}: missing or changed {item["path"]}')
+        else:
+            checked_hashes.add(item['sha256'])
 
     errors, _, _, _ = check_research_work(research.get('research', research), class_id, receipt)
     submitted = directory / 'submission.json'
     info_path = directory.parent / 'case.json'
+    if info_path.is_file() and read(info_path).get('contract', {}).get('withdrawal_review'):
+        withdrawal_errors = check_withdrawal_review(record)
+        problems.extend(withdrawal_errors)
+        if not withdrawal_errors:
+            for alias, entry in record.get('withdrawal_review', {}).items():
+                if any(pin['sha256'] not in checked_hashes for pin in entry['sources']):
+                    problems.append(f'{directory.name}: {alias} cites a withdrawal source missing from research evidence')
     if not submitted.exists() and info_path.is_file() and read(info_path).get('single_draft'):
         problems.append(f'{directory.name}: render the single-draft submission first')
     if submitted.exists():
