@@ -31,6 +31,13 @@ export (after `ledger_store.py check` shows `jsonl_byte_identical: true`) in thi
 
 Skip rows with `duplicate_of_class_id`.
 
+For partially analyzed rows, index retained work before dispatch. From the repository
+root, run `.venv/bin/python .agents/skills/radar-lead/scripts/recover_partials.py <archived-ledger.jsonl>`
+and save stdout under the local run directory. The leader can retrieve a historical
+row by its line and verify its SHA-256, including the newline. Recheck old gaps and
+evidence against the current case. Keep this index and prior opinions outside blind
+auditor packets. Pass only the selected class IDs to `prepare`.
+
 Start a new run with about five cases and inspect them before scaling.
 
 ## 2. Prepare

@@ -54,7 +54,7 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
   the row's own objects resolve - `alias-4caa00e9` (CVE-2026-1739) has advisory, product and
   repair objects in `free5gc/pcf` while its introducer resolves only in `free5gc/free5gc`.
 - `finalize` lands research: `expected_revision`, supporting `assessment_ids` and a
-  terminal `causal_research`. `apply` lands maintenance (identity repairs, migrations) with
+  terminal `causal_research`. Direct finalization of an AI or false-positive verdict checks the current research protocol, keyed advisory and strict record gates. `apply` lands maintenance (identity repairs, migrations) with
   an actor and description. New terminal verdicts and changes to accepted research require
   `finalize`. Maintenance checks revisions, attaches assessments when given, and both
   paths run the envelope gate. Assessments and row versions are append-only.

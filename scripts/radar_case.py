@@ -21,7 +21,7 @@ import uuid
 import claims
 import ledger_store
 from audit_envelope import status_of_verdict
-from audit_record_gates import check_record, check_record_strict, load_record
+from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, load_record
 from audit_reduction_gate import RESEARCH_CONTRACT, check_delivery, check_research_work, digest
 from compare_slots import research_differences_many
 
@@ -31,7 +31,6 @@ SKILLS = REPO / '.agents' / 'skills'
 ASSIGNMENTS = SKILLS / 'radar-lead' / 'assignments'
 MODELS = SKILLS / 'radar-lead' / 'models.json'
 CLONES = REPO / '.ai-slop' / 'state' / 'repos'
-CONTRACT_VERSION = '2026-10-15.1'
 LANE_FILES = ('REPORT.md', 'record.json', 'research.json', 'SUMMARY.md')
 MINUTES = {'auditor': 25, 'adjudicator': 25, 'reviewer': 15}
 AI_STATUSES = ledger_store.AI_STATUSES

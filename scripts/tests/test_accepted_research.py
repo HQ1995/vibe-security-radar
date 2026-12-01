@@ -6,6 +6,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from test_audit_record_gates import GOOD, IMPACT, REFUTED
+
 import audit_envelope
 import build_missing_code_evidence
 import ledger_store
@@ -66,6 +68,12 @@ def test_invalid_accepted_record_cannot_fall_back_to_old_research(accepted):
 
 def test_new_finalization_requires_explicit_projection_and_supporting_assessments(tmp_path):
     row = _row()
+    advisory = {"advisory_ids": row["advisory_ids"],
+                "advisory_aliases": [{"id": row["advisory_ids"][0], "state": "ACTIVE"}]}
+    row["causal_research"] = {**GOOD, **advisory, "class_id": row["class_id"],
+                              "protocol_version": ledger_store.CURRENT_PROTOCOL, "impact": IMPACT,
+                              "ai_marker": {"state": "PRESENT", "quote": "Fixture attribution",
+                                            "sha": GOOD["introducer_sha"]}}
     patch = {"expected_revision": 2, "assessment_ids": ["review-a", "review-b"], "row": row}
     path = tmp_path / "patch.jsonl"
 
@@ -74,6 +82,22 @@ def test_new_finalization_requires_explicit_projection_and_supporting_assessment
         return ledger_store.read_patches(path, require_assessments=required)
 
     assert check()[0] == patch
+    row["causal_research"]["ai_marker"]["sha"] = GOOD["fix_sha"]
+    with pytest.raises(SystemExit, match="must name its BIC object"):
+        check()
+    row["causal_research"]["ai_marker"]["sha"] = GOOD["introducer_sha"]
+    row["causal_research"]["ai_on_bic"] = False
+    with pytest.raises(SystemExit, match="ai_on_bic"):
+        check()
+    row.update(status="FALSE_POSITIVE", causal_research={**REFUTED, **advisory, "class_id": row["class_id"],
+               "protocol_version": ledger_store.CURRENT_PROTOCOL})
+    assert check()[0] == patch
+    row["causal_research"]["false_positive_ground"] = "EVIDENCE_INSUFFICIENT"
+    with pytest.raises(SystemExit, match="legacy false-positive"):
+        check()
+    row["advisory_ids"] = ["CVE-2099-2000"]
+    with pytest.raises(SystemExit, match="keyed advisory"):
+        check()
     row["causal_research"]["verdict"] = "NOT_AI"
     with pytest.raises(SystemExit, match="verdict must match"):
         check()

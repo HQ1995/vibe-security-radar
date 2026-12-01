@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+CURRENT_PROTOCOL = "2026-10-15.1"
 AI_VERDICTS = {"AI_ROOT_CAUSE", "AI_CODE_FLAWED"}
 CLOSED = {"NOT_AI", "FALSE_POSITIVE"} | AI_VERDICTS
 OPEN = {"EVIDENCE_GAP", "BLOCKED"}
@@ -600,6 +601,16 @@ def check_git_evidence(record: dict, repo: Path) -> list[str]:
             if parent not in parents:
                 problems.append(f"{cid}: git: introducer_parent is not a parent of {intro}")
 
+    return problems + check_marker_evidence(record, read_commit)
+
+
+def check_marker_evidence(record: dict, read_commit=None) -> list[str]:
+    """Check marker bindings and, when a checkout is supplied, the quoted commit text."""
+    cid = str(record.get("class_id") or "?")
+    intro = record.get("introducer_sha")
+    problems = []
+    if record.get("protocol_version") == CURRENT_PROTOCOL and record.get("verdict") in AI_VERDICTS and record.get("ai_on_bic") is not True:
+        problems.append(f"{cid}: ai_on_bic must be true for a current AI attribution")
     for field in ("ai_marker", "fix_ai_marker"):
         marker = record.get(field)
         required = field == "ai_marker" and record.get("ai_on_bic") is True
@@ -607,7 +618,9 @@ def check_git_evidence(record: dict, repo: Path) -> list[str]:
             if required:
                 problems.append(f"{cid}: git: ai_on_bic requires an ai_marker with sha and quote")
             continue
-        if str(marker.get("state", "")).upper() != "PRESENT" and not required:
+        if str(marker.get("state", "")).upper() != "PRESENT":
+            if required:
+                problems.append(f"{cid}: git: ai_on_bic requires a PRESENT ai_marker")
             continue
         sha = marker.get("sha")
         targets = [intro] if field == "ai_marker" else [
@@ -627,6 +640,8 @@ def check_git_evidence(record: dict, repo: Path) -> list[str]:
             continue
         if source != "commit":
             problems.append(f"{cid}: git: {field}.source must be commit or first_party")
+            continue
+        if read_commit is None:
             continue
         raw = read_commit(sha)
         if raw is not None:

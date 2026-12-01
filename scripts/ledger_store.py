@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from audit_envelope import status_of_verdict, violations
+from audit_record_gates import CURRENT_PROTOCOL, check_marker_evidence, check_record, check_record_strict
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LEDGER = ROOT / "artifacts/ledger.jsonl"
@@ -406,6 +407,15 @@ def read_patches(path: Path, *, require_assessments: bool) -> list[dict]:
                 raise SystemExit(f"{path}:{number}: finalize requires causal_research")
             if status_of_verdict(accepted.get("verdict")) != item["row"]["status"]:
                 raise SystemExit(f"{path}:{number}: causal_research verdict must match status")
+            if accepted["verdict"] in AI_STATUSES | {"FALSE_POSITIVE"}:
+                if accepted.get("protocol_version") != CURRENT_PROTOCOL or accepted.get("class_id") != class_id:
+                    raise SystemExit(f"{path}:{number}: research must identify this case and current protocol")
+                record_ids = accepted.get("advisory_ids")
+                if not isinstance(record_ids, list) or not record_ids or str(record_ids[0]).upper() not in intake_public_ids(item["row"]):
+                    raise SystemExit(f"{path}:{number}: keyed advisory must belong to the ledger case")
+                errors = check_record(accepted) + check_record_strict(accepted) + check_marker_evidence(accepted)
+                if errors:
+                    raise SystemExit(f"{path}:{number}: " + "; ".join(errors))
     if len(set(class_ids)) != len(class_ids):
         raise SystemExit(f"{path}: duplicate class_id patch")
     return sorted(patches, key=lambda item: item["row"]["class_id"])
