@@ -744,7 +744,10 @@ def test_agreed_researched_gap_can_land_without_a_positive_or_negative_verdict(e
     radar_case.write(src, draft)
     radar_case.radar_submission.render(c / 'auditor1', src)
     facts = radar_case.read(c / 'factcheck/facts.json')
-    facts.update(missing_fact=question)
+    facts.update(missing_fact=question, missing_dimensions=['bic'])
+    info = radar_case.read(c / 'case.json')
+    assert radar_case.radar_focus.route(c, info, value, draft['research'], facts)['path'] == 'expanded'
+    facts['missing_dimensions'] = ['ai']
     radar_case.write(c / 'factcheck/facts.json', facts)
     assert radar_case.seal('focus', '001')['phase'] == 'CHECKED'
     radar_case.prompt('focus', '001', 'reviewer', 'model-a')

@@ -84,8 +84,11 @@ def route(case, info, record, work, facts):
     dossier = info.get('contract', {}).get('case_dossier')
     if dossier and counts.get('UNFINISHED'):
         return {'path': 'sources', 'reasons': [d for d, item in work.items() if item['work_state'] == 'UNFINISHED']}
+    gap_dimensions = facts.get('missing_dimensions')
     agreed_gap = (dossier and record['verdict'] == blind['verdict'] == 'EVIDENCE_GAP'
-                  and bool(boundaries) and bool(facts.get('missing_fact')))
+                  and bool(boundaries) and isinstance(facts['missing_fact'], str) and bool(facts['missing_fact'].strip())
+                  and isinstance(gap_dimensions, list) and all(isinstance(d, str) for d in gap_dimensions)
+                  and sorted(boundaries) == sorted(gap_dimensions))
     if record['verdict'] not in {'NOT_AI', 'FALSE_POSITIVE'} and not agreed_gap:
         reasons.append('positive or unresolved causal attribution')
     if review_signals(record):
@@ -119,7 +122,9 @@ def document_prompt(role, info, dimensions, direct):
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
                        f"Use verdict from {sorted(VERDICTS)}, disposition and alias states from {sorted(STATES)}, "
                        f"and marker states from {sorted(FIX_MARKER_STATES)}. "
-                       "Use null for missing edit IDs. Use details for established version fields, minimum_fix_set, "
+                       "For EVIDENCE_GAP include missing_dimensions listing the unresolved research dimensions "
+                       "(advisory, mechanism, bic, ai, fix, versions). Use null for missing edit IDs. "
+                       "Use details for established version fields, minimum_fix_set, "
                        "identity_class and disclosure_convention. For each retired ID, add details.withdrawal_review keyed by uppercase ID, with assessment (claim_refuted, identifier_only or undetermined) and sorted uppercase replaced_by IDs.")
     if role == 'reviewer':
         target = 'primary report and frozen blind facts' if direct else 'adjudication, independent reports and blind facts'

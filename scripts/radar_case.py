@@ -752,11 +752,11 @@ def review_of(case: Path) -> dict:
     return review
 
 
-def with_follow_ups(record: dict, review: dict) -> dict:
+def with_follow_ups(record: dict, review: dict, reviewed_at: str) -> dict:
     follow_ups = [item.strip() for item in review.get('follow_ups') or []]
     if not follow_ups:
         return record
-    note = f"Review follow-ups ({now()[:10]}): " + ' '.join(follow_ups)
+    note = f"Review follow-ups ({reviewed_at[:10]}): " + ' '.join(follow_ups)
     gap = str(record.get('remaining_gap') or '').strip()
     return {**record, 'remaining_gap': f'{gap}\n\n{note}' if gap else note}
 
@@ -883,12 +883,12 @@ def land_case(case: Path) -> dict:
         elif any(read(case / 'reviewer/decision.json').get(k) != v for k, v in decision.items()):
             raise ValueError('sealed decision does not match the direct review')
     if 'reviewer' not in sealed:
-        sealed['reviewer'] = {'files': freeze(case / 'reviewer')}
+        sealed['reviewer'] = {'at': now(), 'files': freeze(case / 'reviewer')}
         write(case / 'SEAL.json', sealed)
     gate = read(case / 'gate.json')
     direct = info.get('focused') and direct_review(case)
     final_role = 'auditor1' if direct else 'adjudicator'
-    record = with_follow_ups(read(case / final_role / 'record.json'), review)
+    record = with_follow_ups(read(case / final_role / 'record.json'), review, sealed['reviewer'].get('at', sealed['at']))
     (case / 'land').mkdir(exist_ok=True)
     roles = ['auditor1', 'factcheck', 'reviewer'] if direct else roles_of(info)
     items = [assessment(case, info, role) for role in roles]

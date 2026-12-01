@@ -12,6 +12,8 @@ class_id, verdict, advisory_disposition, advisory_aliases (objects with id and s
 introducer_sha, fix_sha, ai_marker_state, fix_ai_marker_state, false_positive_ground,
 missing_fact, basis (explain the source and what it establishes), evidence (nonempty
 list of path and sha256 objects for the retained neutral inputs or your own evidence).
+For EVIDENCE_GAP add `missing_dimensions` naming the affected dimensions from advisory,
+mechanism, bic, ai, fix and versions. The reviewer compares the actual missing facts.
 When established, put the version-boundary fields from the record, identity_class,
 disclosure_convention and minimum_fix_set in a details object using their record keys.
 For a retired ID, compare the issuer, replacement and other sources. Explain their effect
