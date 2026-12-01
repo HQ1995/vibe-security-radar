@@ -66,7 +66,7 @@ models) for more opinions.
 Work on several cases at once within the host's subagent limit. For each case:
 
 1. **Auditors.** Give each lane a different auditor model from [models.json](models.json)
-   and start it as a fresh session with the command in
+   and start it through the isolated role launcher in
    [operations](references/operations.md#operating-arrangement); its prompt is exactly what
    `prompt --role auditorK --model <model>` prints. Start all lanes together.
 2. **Seal.** When every lane has replied, `compare` shows where the models disagree (by

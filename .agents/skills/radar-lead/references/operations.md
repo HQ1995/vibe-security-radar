@@ -28,17 +28,14 @@ ones per case; GLM-5.3-Flash is off the auditor list (it delivered 15 of 29 atte
 ending in tool-call loops). The adjudicator and reviewer use Opus 5.5, GLM-5.3, or Daybreak when
 Magpie's codex provider is signed in. Change the list there, not per run.
 
-`claude-opus-5-5` runs as a fresh Claude Code subagent of the leader session (Agent tool,
-`model: opus`, `effort: xhigh`, general-purpose, never a fork), with `--host claude-code` and
-the printed assignment as its whole prompt; the subagent's final message is its reply.
-
-Start each role as a fresh Codex session on the local Magpie gateway, in the background from
-the leader's shell (either host), one per role:
+A Codex or Claude Code leader starts each worker through the same local Linux launcher.
+Use an assigned model available on Magpie. The native Claude Agent tool cannot apply
+the worker mounts. An unavailable provider or sandbox leaves the lane unstarted.
 
 ```sh
 P=research/<run>/<NNN>/scratch/<role>
-A=$(python3 scripts/radar_case.py prompt --run <run> --case <NNN> --role <role> --model <model> --host codex-magpie)
-printf '%s' "$A" | python3 .agents/skills/radar-lead/scripts/role_session.py --model <model> \
+A=$(numactl --cpunodebind=1 --membind=1 python3 scripts/radar_case.py prompt --run <run> --case <NNN> --role <role> --model <model> --host codex-magpie)
+printf '%s' "$A" | numactl --cpunodebind=1 --membind=1 python3 .agents/skills/radar-lead/scripts/role_session.py --model <model> \
   --scratch $P --out research/<run>/<NNN>/<role>   # reviewer: add --require review.json
 ```
 
@@ -68,9 +65,14 @@ A reply is not proof that the files changed. Before prompting the reviewer, conf
 `check --dry-run` reports the outcome the reply states and, after a reopen, that the deliverables
 differ from the archived `adjudicator-vN`; if they do not, prompt the role again and say so.
 
-Each session starts with no conversation history. That, the read limits in its assignment
-and sealing keep the lanes independent; isolation is by instruction, not by sandbox, so
-never put one lane's findings into another lane's prompt.
+The launcher uses bubblewrap on first launch and checkpoint resume. The role starts
+in its scratch directory. Its scratch and delivery directories are the only writable
+project mounts. Temporary files and the Codex home are private to the session. The
+launcher projects the Magpie provider configuration into that temporary home. The
+operator's home, ledger export, site data and other auditors' delivery and scratch
+directories are unavailable to an auditor. Give each auditor only neutral evidence.
+The host network remains available to the gateway process. The leader owns shared
+case state, sealing, claims and canonical writes.
 
 ## Case directory
 

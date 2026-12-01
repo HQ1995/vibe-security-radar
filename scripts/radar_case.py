@@ -14,6 +14,8 @@ import stat
 import subprocess
 import sys
 import time
+from tempfile import TemporaryDirectory
+from contextlib import nullcontext
 import urllib.error
 import urllib.request
 import uuid
@@ -243,6 +245,8 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
     if 'claim' not in info:
         raise ValueError('case is not claimed; see status')
     lanes = lanes_of(info)
+    if host == 'claude-code':
+        raise ValueError('native Claude roles lack the required filesystem isolation; use the isolated role launcher')
     if role not in roles_of(info):
         raise ValueError(f'role must be one of {roles_of(info)}')
     kind = 'auditor' if role in lanes else role
@@ -322,7 +326,19 @@ def lint(directory: Path, class_id: str) -> list[str]:
 
 
 def files_of(directory: Path) -> list[Path]:
-    return sorted(p for p in directory.rglob('*') if p.is_file() and '.git' not in p.relative_to(directory).parts)
+    if directory.is_symlink():
+        raise ValueError(f'linked delivery directory: {directory}')
+    paths = []
+    for path in directory.rglob('*'):
+        if '.git' in path.relative_to(directory).parts:
+            continue
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError(f'delivery contains a linked or special file: {path}')
+        paths.append(path)
+    return sorted(paths)
 
 
 def freeze(directory: Path) -> dict[str, str]:
@@ -414,13 +430,12 @@ def check(run: str, key: str, dry_run: bool = False) -> dict:
     if not (case / 'adjudicator' / 'decision.json').is_file():
         problems.append('adjudicator: missing decision.json')
     if not problems:
-        target = case / ('.decisions-dry-run.json' if dry_run else 'decisions.json')
-        write(target, decisions(case, info))
-        result = check_delivery(case / 'manifest.txt', case / 'adjudicator' / 'record.json', target,
-                                lanes={lane: case / lane / 'record.json' for lane in lanes_of(info)},
-                                research_contract=RESEARCH_CONTRACT)
-        if dry_run:
-            target.unlink()
+        with TemporaryDirectory() if dry_run else nullcontext(case) as temporary:
+            target = Path(temporary) / 'decisions.json'
+            write(target, decisions(case, info))
+            result = check_delivery(case / 'manifest.txt', case / 'adjudicator' / 'record.json', target,
+                                    lanes={lane: case / lane / 'record.json' for lane in lanes_of(info)},
+                                    research_contract=RESEARCH_CONTRACT)
         found = outcome(result, info['class_id'])
         problems = [] if found else result['problems']
     if dry_run:
@@ -768,7 +783,8 @@ def main() -> int:
             return 0
         elif args.action in ('render', 'seal', 'check', 'reopen'):
             case = args.directory.resolve().parent if args.action == 'render' else case_dir(args.run, args.case)
-            with (case / '.prompt.lock').open('a') as lock:
+            role_check = args.action == 'render' or (args.action == 'check' and args.dry_run)
+            with (case / '.prompt.lock').open('r' if role_check else 'a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 if args.action == 'render':
                     directory = args.directory.resolve()

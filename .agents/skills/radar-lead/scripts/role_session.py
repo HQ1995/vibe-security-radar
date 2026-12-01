@@ -8,19 +8,22 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 import threading
 import time
+
+import role_sandbox
 
 LOOP_LIMIT = 12
 CHECKPOINT_MINUTES = 30
 TIMEOUT_SECONDS = 4500
 CODEX_FLAGS = [
     "-c", "model_provider=magpie",
+    "-c", "sandbox_mode=workspace-write",
+    "-c", "approval_policy=never",
     "-c", "features.memories=false",
     "-c", "model_auto_compact_token_limit=500000",
     "-c", "model_reasoning_effort=xhigh",
-    "-c", "mcp_servers.Neon.enabled=false",
-    "-c", "mcp_servers.openaiDeveloperDocs.enabled=false",
     "--disable", "multi_agent",
     "--disable", "goals",
     "--disable", "image_generation",
@@ -59,14 +62,16 @@ class Watch:
             self.loop = {"repeats": self.repeats, "call": item.get("command") or item.get("tool")}
 
 
-def missing(out: Path | None, required: list[str]) -> list[str]:
-    if out is None:
-        return []
+def missing(out: Path, required: list[str]) -> list[str]:
     return [name for name in required if not (out / name).is_file() or not (out / name).read_text().strip()]
 
 
-def run(argv, prompt, events, log, watch, deadline, checkpoint=None):
-    with events.open("a") as sink:
+def nofollow(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+
+
+def run(argv, prompt, events, log, watch, deadline, stop, checkpoint=None):
+    with open(events, "a", opener=nofollow) as sink:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
                                 text=True, start_new_session=True)
         proc.stdin.write(prompt)
@@ -77,7 +82,9 @@ def run(argv, prompt, events, log, watch, deadline, checkpoint=None):
             nonlocal reason
             while proc.poll() is None:
                 now = time.time()
-                if now > deadline:
+                if stop.exists():
+                    reason = "stopped"
+                elif now > deadline:
                     reason = "timeout"
                 elif watch.loop:
                     reason = "loop"
@@ -93,14 +100,16 @@ def run(argv, prompt, events, log, watch, deadline, checkpoint=None):
             sink.flush()
             watch.feed(line)
         code = proc.wait()
-    return {"timeout": 124, "loop": 125, "checkpoint": 126}.get(reason, code), reason
+    if stop.exists():
+        return 1, "stopped"
+    return {"timeout": 124, "loop": 125, "checkpoint": 126, "stopped": 1}.get(reason, code), reason
 
 
 def main(args_list=None) -> int:
     parser = argparse.ArgumentParser(description="Run one radar role as a Codex session with fixed settings, a loop watchdog and a checkpoint")
     parser.add_argument("--model", required=True)
     parser.add_argument("--scratch", required=True, type=Path, help="the role's scratch directory")
-    parser.add_argument("--out", type=Path, help="the role's output directory, checked at the checkpoint")
+    parser.add_argument("--out", required=True, type=Path, help="the role's output directory, checked at the checkpoint")
     parser.add_argument("--require", nargs="*", default=["REPORT.md", "record.json"])
     parser.add_argument("--checkpoint-minutes", type=float, default=CHECKPOINT_MINUTES)
     parser.add_argument("--timeout", type=float, default=TIMEOUT_SECONDS)
@@ -108,32 +117,45 @@ def main(args_list=None) -> int:
     parser.add_argument("--codex", default="codex")
     args = parser.parse_args(args_list)
     prompt = sys.stdin.read()
-    args.scratch.mkdir(parents=True, exist_ok=True)
+    args.scratch, args.out = role_sandbox.role_paths(args.scratch, args.out)
     events, reply = args.scratch / "events.jsonl", args.scratch / "reply.md"
     start = time.time()
     deadline = start + args.timeout
     status = {"model": args.model, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start))}
     watch = Watch(args.loop_limit)
-    case_file = args.out.parent / "case.json" if args.out else None
-    draft_checkpoint = (case_file and case_file.is_file() and args.require == ["REPORT.md", "record.json"]
-                        and json.loads(case_file.read_text()).get("single_draft"))
+    case = args.out.parent
+    stop = case.parent / "STOP"
+    draft_checkpoint = (args.require == ["REPORT.md", "record.json"]
+                        and json.loads((case / "case.json").read_text()).get("single_draft"))
+
     def checkpoint_missing():
         return missing(args.scratch, ["submission.json"]) if draft_checkpoint else missing(args.out, args.require)
 
-    tail = ["-m", args.model, "--json", "--output-last-message", str(reply)]
-    with (args.scratch / "session.log").open("a") as log:
-        checkpoint = (start + args.checkpoint_minutes * 60, checkpoint_missing) if args.out else None
-        code, reason = run([args.codex, "exec", *CODEX_FLAGS, *tail, "-"], prompt, events, log, watch,
-                           deadline, checkpoint)
-        if reason == "checkpoint" and watch.thread:
-            gone = checkpoint_missing()
-            status["checkpoint"] = {"minutes": args.checkpoint_minutes, "missing": gone}
-            note = CHECKPOINT_NOTE.format(minutes=int(args.checkpoint_minutes), missing=", ".join(gone))
-            code, reason = run([args.codex, "exec", "resume", *CODEX_FLAGS, *tail, watch.thread, "-"],
-                               note, events, log, watch, deadline)
+    tail = ["-c", "sandbox_workspace_write.writable_roots=" + json.dumps([str(args.out)]),
+            "-m", args.model, "--json", "--output-last-message", str(reply)]
+    with TemporaryDirectory(prefix="radar-runtime-", dir="/tmp") as temp:
+        runtime = Path(temp)
+        role_sandbox.gateway_config(runtime)
+
+        def launch(*cmd):
+            return [*role_sandbox.command(runtime, args.scratch, args.out, args.codex), *cmd]
+
+        first = launch("exec", *CODEX_FLAGS, *tail, "-")
+        with open(args.scratch / "session.log", "a", opener=nofollow) as log:
+            checkpoint = (start + args.checkpoint_minutes * 60, checkpoint_missing)
+            code, reason = run(first, prompt, events, log, watch,
+                               deadline, stop, checkpoint)
+            if reason == "checkpoint" and watch.thread:
+                gone = checkpoint_missing()
+                status["checkpoint"] = {"minutes": args.checkpoint_minutes, "missing": gone}
+                note = CHECKPOINT_NOTE.format(minutes=int(args.checkpoint_minutes), missing=", ".join(gone))
+                code, reason = run(launch("exec", "resume", *CODEX_FLAGS, *tail, watch.thread, "-"),
+                                   note, events, log, watch, deadline, stop)
     status.update(exit=code, reason=reason or None, loop=watch.loop, thread=watch.thread,
                   minutes=round((time.time() - start) / 60, 1), missing=missing(args.out, args.require))
-    (args.scratch / "session-status.json").write_text(json.dumps(status, indent=1) + "\n")
+    with NamedTemporaryFile(mode="w", dir=args.scratch, delete=False) as output:
+        output.write(json.dumps(status, indent=1) + "\n")
+    Path(output.name).replace(args.scratch / "session-status.json")
     print(json.dumps(status))
     return code
 

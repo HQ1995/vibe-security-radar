@@ -1,0 +1,111 @@
+"""Construct the filesystem for one local role session, including its checkpoint resume."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import tomllib
+
+REPO = Path(__file__).resolve().parents[4]
+
+
+def role_paths(scratch, out):
+    # Only grant prepared role directories. A typo or a redirected lane must fail closed.
+    scratch, out = scratch.absolute(), out.absolute()
+    case = out.parent
+    if (scratch != case / "scratch" / out.name or not (case / "case.json").is_file()
+            or not re.fullmatch(r"auditor[1-9][0-9]*|adjudicator|reviewer", out.name)):
+        raise ValueError("expected an assigned case role and its matching scratch directory")
+    for path in (out, scratch):
+        if path.resolve() != path or not path.is_dir():
+            raise ValueError(f"role directory missing or redirected: {path}")
+        for base, _, files in os.walk(path):
+            for name in files:
+                info = (Path(base) / name).lstat()
+                if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+                    raise ValueError(f"special file in writable directory: {path}")
+                if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                    raise ValueError(f"cannot grant write access to a hard-linked file in {path}")
+    return scratch, out
+
+
+def gateway_config(runtime):
+    # Never mount the operator's Codex home, MCP credentials, sessions or hooks.
+    home = runtime / ".codex"
+    home.mkdir(mode=0o700)
+    source = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+    provider = tomllib.loads(source.read_text())["model_providers"]["magpie"]
+
+    def value(item):
+        if isinstance(item, dict):
+            return "{" + ", ".join(f"{json.dumps(k)} = {value(v)}" for k, v in item.items()) + "}"
+        if isinstance(item, list):
+            return "[" + ", ".join(value(v) for v in item) + "]"
+        return json.dumps(item, ensure_ascii=False)
+
+    (home / "config.toml").write_text("model_providers.magpie = " + value(provider) + "\n")
+
+
+def command(runtime, scratch, out, executable):
+    case = out.parent
+    info = json.loads((case / "case.json").read_text())
+    if (case.parent / "STOP").exists():
+        raise ValueError("run stopped")
+    seal = case / "SEAL.json"
+    sealed = json.loads(seal.read_text()) if seal.exists() else {}
+    lanes = info.get("lanes", ["auditor1", "auditor2"])
+    if out.name not in {*lanes, "adjudicator", "reviewer"}:
+        raise ValueError("role is not assigned to this case")
+    if out.name in sealed:
+        raise ValueError("role is sealed")
+    binary = Path(shutil.which(executable) or executable).resolve(strict=True)
+    args = ["bwrap", "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid",
+            "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--clearenv",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--setenv", "HOME", "/run/radar", "--setenv", "CODEX_HOME", "/run/radar/.codex",
+            "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8",
+            "--bind", str(runtime), "/run/radar"]
+
+    def readonly(path, dest=None):
+        args.extend(["--ro-bind", str(path), str(dest or path)])
+
+    for path in ("/usr", "/etc", "/sys/devices/system", "/bin", "/sbin", "/lib", "/lib64"):
+        if Path(path).exists():
+            readonly(path)
+    readonly(binary, "/opt/radar/codex")
+    for name in ("codex-code-mode-host", "codex-exec-server"):
+        if (binary.parent / name).is_file():
+            readonly(binary.parent / name, "/opt/radar/" + name)
+    for module in ("radar_case", "radar_submission", "audit_envelope", "audit_record_gates",
+                   "audit_reduction_gate", "compare_slots", "claims", "ledger_store"):
+        readonly(REPO / "scripts" / (module + ".py"))
+    for path in (REPO / ".agents/skills", REPO / ".venv",
+                 REPO / ".ai-slop/state/repos", REPO / "AGENTS.md"):
+        if path.exists():
+            readonly(path)
+    readonly(case)
+    # Hide scratch, other opinions and leader receipts. Only sealed source lanes are
+    # visible to the adjudicator and reviewer. The case mount follows atomic metadata updates.
+    hidden = []
+    visible = set()
+    if out.name in ("adjudicator", "reviewer"):
+        if not set(lanes) <= sealed.keys():
+            raise ValueError("auditor deliveries must be sealed")
+        visible.update(lanes)
+    if out.name == "reviewer":
+        if "adjudicator" not in sealed:
+            raise ValueError("adjudicator delivery must be sealed")
+        visible.add("adjudicator")
+    for path in case.iterdir():
+        if path.is_dir() and path.name not in {"inputs", out.name, *visible}:
+            args.extend(["--tmpfs", str(path)])
+            hidden.append(path)
+    assignment = case / "assignments" / (out.name + ".md")
+    if assignment.is_file():
+        readonly(assignment)
+    args.extend(["--bind", str(scratch), str(scratch), "--bind", str(out), str(out)])
+    for path in hidden:
+        args.extend(["--remount-ro", str(path)])
+    args.extend(["--chdir", str(scratch), "--remount-ro", "/", "--", "/opt/radar/codex"])
+    return args

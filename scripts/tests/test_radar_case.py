@@ -441,6 +441,22 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
                        fetch=False, single_draft=True)
     case = radar_case.case_dir("draft-0001", "001")
 
+    def isolated_cli(role, *args):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from importlib.util import module_from_spec, spec_from_file_location
+        spec = spec_from_file_location("role_sandbox", radar_case.SKILLS / "radar-lead/scripts/role_sandbox.py")
+        sandbox = module_from_spec(spec)
+        spec.loader.exec_module(sandbox)
+        with TemporaryDirectory() as runtime:
+            argv = sandbox.command(Path(runtime), case / "scratch" / role, case / role, "/usr/bin/python3")
+            driver = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv.pop(1)); "
+                      "import radar_case; radar_case.RESEARCH = Path(sys.argv.pop(1)); sys.exit(radar_case.main())")
+            result = subprocess.run([*argv, "-B", "-c", driver, str(radar_case.REPO / "scripts"),
+                                     str(case.parent.parent), *args], capture_output=True, text=True)
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+
     def submit(role, model):
         prompt = radar_case.prompt("draft-0001", "001", role, model)
         assert "Maintain one draft" in prompt
@@ -459,7 +475,7 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
                                  "resolutions": {}}
         path = case / "scratch" / role / "submission.json"
         path.write_text(json.dumps(draft))
-        radar_case.radar_submission.render(directory, path)
+        isolated_cli(role, "render", str(directory))
         assert not radar_case.lint(directory, "alias-a")
         draft["execution_notes"] = "One collection attempt timed out."
         path.write_text(json.dumps(draft))
@@ -480,7 +496,7 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
     with pytest.raises(ValueError, match="sealed"):
         radar_case.radar_submission.render(path.parent, draft)
     submit("adjudicator", "model-strong")
-    assert radar_case.check("draft-0001", "001", dry_run=True)["ready"]
+    assert isolated_cli("adjudicator", "check", "--run", "draft-0001", "--case", "001", "--dry-run")["ready"]
     assert radar_case.check("draft-0001", "001")["phase"] == "CHECKED"
     review(case)
     assert radar_pass.progress(out, snapshot)["by_state"] == {"REVIEW_ACCEPTED": 1, "UNSTARTED": 1}
@@ -491,3 +507,15 @@ def test_single_draft_pass_keeps_existing_review_and_seal(env, tmp_path):
     fake.rows["alias-a"]["row"]["repo"] = "changed/project"
     export()
     assert radar_pass.progress(out, snapshot)["by_state"] == {"NEEDS_RECHECK": 1, "UNSTARTED": 1}
+
+
+def test_sealing_rejects_links_before_changing_file_permissions(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("leader")
+    before = outside.stat().st_mode
+    lane = tmp_path / "auditor1"
+    lane.mkdir()
+    (lane / "receipt.txt").symlink_to(outside)
+    with pytest.raises(ValueError, match="linked"):
+        radar_case.freeze(lane)
+    assert outside.stat().st_mode == before
