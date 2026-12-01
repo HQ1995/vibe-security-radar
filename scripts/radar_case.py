@@ -27,7 +27,7 @@ import ledger_store
 import radar_submission
 from audit_envelope import status_of_verdict
 from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, check_withdrawal_review, load_record
-from audit_reduction_gate import RESEARCH_CONTRACT, check_delivery, check_research_work, digest
+from audit_reduction_gate import RESEARCH_CONTRACT, WORK_DIMENSIONS, check_delivery, check_research_work, digest
 from compare_slots import RESEARCH_FIELDS, research_differences_many
 
 REPO = Path(__file__).resolve().parents[1]
@@ -419,6 +419,7 @@ def receive_document(case, role, reply_path, assignment_hash):
         write(directory / 'review.json', answer)
         review_of(case)
     else:
+        answer = document_submission(answer, info)
         draft = scratch / 'submission.json'
         write(draft, answer)
         radar_submission.render(directory, draft)
@@ -426,6 +427,27 @@ def receive_document(case, role, reply_path, assignment_hash):
         if problems:
             raise ValueError('; '.join(problems))
     return {'case': info['key'], 'role': role, 'received': archive.name}
+
+
+def document_submission(answer, info):
+    record = answer.get('record')
+    if not isinstance(record, dict) or record.get('class_id') != info['class_id']:
+        raise ValueError('document record must identify the assigned case')
+    record = dict(record)
+    answer = {**answer, 'record': record}
+    if 'research' in record:
+        if 'research' in answer:
+            raise ValueError('two research sidecars in one document reply')
+        answer['research'] = record.pop('research')
+    if 'advisory_ids' not in record:
+        states = radar_focus.aliases(record.get('advisory_aliases'))
+        expected = info['advisory_ids']
+        if set(states) != {item.upper() for item in expected} or states[expected[0].upper()] != record.get('advisory_disposition'):
+            raise ValueError('authored aliases and keyed disposition must match the assignment')
+        record['advisory_ids'] = list(expected)
+    if record['advisory_ids'] != info['advisory_ids']:
+        raise ValueError('document advisory_ids differ from the assignment')
+    return answer
 
 
 def lint(directory: Path, class_id: str) -> list[str]:
@@ -647,10 +669,14 @@ def decisions(case: Path, info: dict) -> dict:
                           'cases': {info['class_id']: entry}}}
 
 
-def outcome(result: dict, class_id: str) -> str | None:
+def outcome(result: dict, class_id: str, *, require_frontier=False) -> str | None:
     if result['delivery_valid'] and result['research_status'] == {'ACCEPTED': 1}:
         return 'ACCEPTED'
     if result['research_status'] == {'BLOCKED': 1} and result['problems'] == [f'{class_id}: research remains BLOCKED']:
+        work = result.get('research_work') or {}
+        if require_frontier and (not work.get('checked') or work.get('worklist') or not work.get('evidence_boundaries')
+                                 or work.get('dimension_counts', {}).get('COMPLETE') != len(WORK_DIMENSIONS)):
+            return None
         return 'BLOCKED'
     return None
 
@@ -684,8 +710,10 @@ def check(run: str, key: str, dry_run: bool = False) -> dict:
             result = check_delivery(case / 'manifest.txt', case / 'adjudicator' / 'record.json', target,
                                     lanes={lane: case / lane / 'record.json' for lane in lanes_of(info)},
                                     research_contract=RESEARCH_CONTRACT)
-        found = outcome(result, info['class_id'])
+        found = outcome(result, info['class_id'], require_frontier=info.get('contract', {}).get('case_dossier'))
         problems = [] if found else result['problems']
+        if not found and problems == [f"{info['class_id']}: research remains BLOCKED"]:
+            problems = [*problems, 'Complete the remaining source routes and document the decisive missing fact.']
     if dry_run:
         return {'case': key, 'ready': not problems, 'outcome': None if problems else found, 'problems': problems}
     if problems:

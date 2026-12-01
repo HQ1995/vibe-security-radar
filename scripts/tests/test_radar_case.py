@@ -302,12 +302,22 @@ def test_accept_requires_a_pinned_source_beyond_the_lane_conclusion(env):
 
 
 def test_a_researched_blocker_lands_as_blocked(env):
+    import radar_pass
     fake, prepare = env
     prepare('alias-a')
     case = audited('001', blocked('alias-a'))
     radar_case.seal('pilot', '001')
     radar_case.prompt('pilot', '001', 'adjudicator', 'model-strong')
     adjudicate(case, blocked('alias-a'), status='BLOCKED', next_question='Is the fix object published?')
+    assert not radar_case.check('pilot', '001', dry_run=True)['ready']
+    sidecar = case / 'adjudicator/research.json'
+    work = radar_case.read(sidecar)
+    question = 'Is the fix object published?'
+    fix = work['research']['fix']
+    fix.update(evidence_grade='UNRESOLVED', missing_fact=question, routes=[{
+        'id': 'release', 'question': question, 'source': 'Maintainer release', 'evidence_type': 'announcement',
+        'status': 'UNAVAILABLE', 'observation': 'The maintainer confirms that the object is private.', 'evidence': fix['evidence']}])
+    radar_case.write(sidecar, work)
     assert radar_case.check('pilot', '001', dry_run=True)['outcome'] == 'BLOCKED'
     assert radar_case.check('pilot', '001')['research'] == 'BLOCKED'
     review(case)
@@ -317,6 +327,10 @@ def test_a_researched_blocker_lands_as_blocked(env):
     assert landed['revision'] == 2 and landed['row']['status'] == 'BLOCKED'
     assert landed['row']['causal_research']['verdict'] == 'EVIDENCE_GAP' and 'remaining_gap' not in landed['row']
     assert len(fake.assessments) == 4 and not occupied('alias-a')
+    assert radar_pass.review_state(case, radar_case.read(case / 'case.json'), state, landed['row']) == 'VERIFIED_BLOCKED'
+    gate = radar_case.read(case / 'gate.json')
+    gate['research_work']['worklist'] = [{'dimension': 'ai', 'next_permitted_route': 'author'}]
+    assert radar_case.outcome(gate, 'alias-a', require_frontier=True) is None
 
 
 def test_an_occupied_case_is_not_researched(env):
@@ -831,3 +845,23 @@ def test_compare_identity_vocabulary_before_freezing_blind_facts(env, tmp_path):
     compare = radar_case.radar_focus.comparable_details
     assert compare({'identity_class': 'human-gh-noreply'}) == compare(facts['details'])
     assert compare({'identity_class': 'PLACEHOLDER'}) != compare(facts['details'])
+
+
+def test_document_import_preserves_authored_judgments_and_rejects_ambiguous_identity():
+    ids = ['CVE-2099-1222', 'GHSA-2222-3333-4444']
+    info = {'class_id': 'one', 'advisory_ids': ids}
+    states = [{'id': ids[1], 'state': 'ACTIVE'}, {'id': ids[0], 'state': 'REJECTED'}]
+    record = {'class_id': 'one', 'advisory_disposition': 'REJECTED', 'advisory_aliases': states,
+              'verdict': 'EVIDENCE_GAP', 'remaining_gap': 'Introducing author unknown.'}
+    raw = {'record': {**record, 'research': {'ai': {'finding': 'Repair attribution only.'}}}}
+    original = copy.deepcopy(raw)
+    result = radar_case.document_submission(raw, info)
+    assert raw == original
+    assert result == {'record': {**record, 'advisory_ids': ids}, 'research': raw['record']['research']}
+    for invalid in ({'class_id': 'different'}, {'advisory_aliases': states[:1]},
+                    {'advisory_aliases': states + states}, {'advisory_disposition': 'ACTIVE'},
+                    {'advisory_ids': ids[::-1]}):
+        with pytest.raises(ValueError):
+            radar_case.document_submission({'record': {**raw['record'], **invalid}}, info)
+    with pytest.raises(ValueError, match='two research sidecars'):
+        radar_case.document_submission({**raw, 'research': {}}, info)

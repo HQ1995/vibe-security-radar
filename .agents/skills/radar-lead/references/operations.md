@@ -60,7 +60,10 @@ python3 scripts/radar_case.py receive --run <run> --case <NNN> --role <role> \
 ```
 
 The importer recognizes explicit stops, verifies the responding model and validates
-the returned files. Inspect an invalid reply before retrying.
+the returned files. It can move an unambiguous nested research sidecar into the
+submission envelope. If the model omitted the ID list but explicitly identified
+every assigned alias and its keyed disposition, the importer restores their assignment
+order. The original model reply is retained. Inspect an invalid reply before retrying.
 
 The launcher uses bubblewrap on first launch and checkpoint resume. The role starts
 in its scratch directory. Its scratch and delivery directories are the only writable
@@ -123,6 +126,9 @@ python3 scripts/radar_case.py stop --run <run> --case <NNN> --reason <text> [--e
   finalizes the research at the prepared revision with readback and an export check (a
   researched blocker lands as `BLOCKED`), and releases the claim. It never
   repeats a finalize whose result it cannot read back.
+- A reviewed `BLOCKED` outcome counts toward pass coverage when all six research
+  dimensions are complete and the record identifies the unresolved fact and the sources
+  checked. An open source route keeps the expanded review in progress.
 - **stop** records an upstream refusal or operating stop; `prepare` and `prompt` refuse new
   work in the run until it is resolved with the user.
 

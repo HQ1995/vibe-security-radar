@@ -74,7 +74,8 @@ def review_state(directory, info, state, current):
     review = case.review_of(directory)
     gate = case.read(directory / "gate.json")
     seal = case.read(directory / "SEAL.json")
-    if info.get("focused") and case.direct_review(directory):
+    direct = info.get("focused") and case.direct_review(directory)
+    if direct:
         case.verify_direct(directory, info)
         required = {"auditor1", "factcheck", "inputs"}
     else:
@@ -90,7 +91,12 @@ def review_state(directory, info, state, current):
     if review["decision"] == "RETURN":
         return "RETURNED"
     blocked = gate["outcome"] == "BLOCKED"
-    if gate["outcome"] not in {"ACCEPTED", "BLOCKED"} or not gate["delivery_valid"]:
+    if direct:
+        valid = gate["delivery_valid"] and gate["outcome"] in {"ACCEPTED", "BLOCKED"}
+    else:
+        valid = gate["outcome"] in {"ACCEPTED", "BLOCKED"} and gate["outcome"] == case.outcome(
+            gate, info["class_id"], require_frontier=info.get("contract", {}).get("case_dossier"))
+    if not valid:
         return "NEEDS_RECHECK"
     if state["phase"] == "CHECKED":
         if current is None or ledger_store.sha256(ledger_store.raw_row(current)) != info["base"]["row_sha256"]:
@@ -178,8 +184,11 @@ def next_case(out, ledger, leader, fetch=True):
                for (key, _), holder in occupancy.items()):
             continue
         if phase in {"FOREIGN_HOLD", "PREPARING"}:
-            case.prepare_case(case.read(root / "run.json"), directory, cid, case.fetch_advisory if fetch else None,
-                              len(case.lanes_of(case.read(directory / "case.json"))), retry_hold=True)
+            with (case.RESEARCH / ".prepare.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if case.state_of(directory)["phase"] in {"FOREIGN_HOLD", "PREPARING"}:
+                    case.prepare_case(case.read(root / "run.json"), directory, cid, case.fetch_advisory if fetch else None,
+                                      len(case.lanes_of(case.read(directory / "case.json"))), retry_hold=True)
         elif directory is None:
             with TemporaryDirectory(dir=out) as tmp:
                 manifest = Path(tmp) / "one.txt"

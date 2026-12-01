@@ -29,6 +29,8 @@ def aliases(items):
         raise ValueError('need advisory identities and their individual states')
     normalized = {}
     for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get('id'), str) or not isinstance(item.get('state'), str):
+            raise ValueError('each advisory alias needs an id and state')
         key, state = item['id'].upper(), item['state']
         if not key or key in normalized or state not in STATES:
             raise ValueError('invalid or repeated advisory alias')
@@ -64,8 +66,9 @@ def validate_facts(case, info, facts):
         details = facts['details']
         if not isinstance(details, dict) or details.keys() - {*DETAIL_FIELDS, 'withdrawal_review'}:
             raise ValueError('blind details must use the documented research field names')
+        normalized = comparable_details(details)
         for key, values in (('identity_class', IDENTITY_CLASSES), ('disclosure_convention', DISCLOSURE_STATES)):
-            value = comparable_details(details).get(key)
+            value = normalized.get(key)
             if value is not None and (not isinstance(value, str) or value not in values):
                 raise ValueError(f'blind {key} must be one of {sorted(values)}')
     for pin in facts['evidence']:
@@ -152,7 +155,9 @@ def document_prompt(role, info, dimensions, direct):
                        "basis, evidence, reviewed_dimensions, follow_ups and next_question. "
                        "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")
-    result = (head + f"Return the complete audit in record, with class_id inside record. Protocol version "
+    keys = 'record, research and decision' if role == 'adjudicator' else 'record and research'
+    result = (head + f"Return {keys} as sibling keys of a single JSON object. Put class_id and "
+              f"advisory_ids={info['advisory_ids']} inside record. Protocol version "
               f"{info['contract']['version']}. research contains advisory, mechanism, bic, ai, fix and versions "
               "as direct keys. Each contains finding, evidence_grade, work_state, missing_fact, routes, "
               "next_permitted_route and evidence. Include cause, impact, history and AI role. Read the "
