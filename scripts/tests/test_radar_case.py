@@ -918,3 +918,24 @@ def test_document_delivery_separates_progress_and_preserves_stops():
                     message('commentary', 'Operating stop: source access stopped.'),
                     {'type': 'message', 'phase': 'commentary', 'content': [{'type': 'refusal', 'refusal': 'refused'}]}):
         assert parse({**response, 'output': [warning, final]})['stop']
+
+
+def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    radar_case.seal('focus', '001')
+    radar_case.prompt('focus', '001', 'reviewer', 'model-a', host='magpie-documents')
+    key = digest(c / 'assignments/reviewer.md')
+    review = {'decision': 'ACCEPT', 'basis': 'The issuer confirms both identities.', 'evidence': [pin],
+              'reviewed_dimensions': list(RESEARCH_FIELDS), 'follow_ups': []}
+    path = tmp_path / 'response.json'
+    for invalid in (False, True):
+        obj = {**review, 'follow_ups': [{'question': 'Check later releases.'}]} if invalid else review
+        radar_case.write(path, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message',
+                         'content': [{'type': 'output_text', 'text': json.dumps(obj)}]}]})
+        if invalid:
+            with pytest.raises(ValueError, match='follow_ups'):
+                radar_case.receive_document(c, 'reviewer', path, key)
+        else:
+            radar_case.receive_document(c, 'reviewer', path, key)
+    assert radar_case.read(c / 'reviewer/review.json') == review
+    assert len(list((c / 'scratch/reviewer').glob('response-*.json'))) == 2

@@ -416,8 +416,7 @@ def receive_document(case, role, reply_path, assignment_hash):
         radar_focus.validate_facts(case, info, answer)
         write(directory / 'facts.json', answer)
     elif role == 'reviewer':
-        write(directory / 'review.json', answer)
-        review_of(case)
+        write(directory / 'review.json', review_of(case, answer))
     else:
         answer = document_submission(answer, info)
         draft = scratch / 'submission.json'
@@ -765,9 +764,9 @@ def reopen(run: str, key: str) -> dict:
                      next='Continue the same adjudicator with the returned question; the original is kept.')
 
 
-def review_of(case: Path) -> dict:
-    path = case / 'reviewer' / 'review.json'
-    review = read(path)
+def review_of(case: Path, review: dict | None = None) -> dict:
+    if review is None:
+        review = read(case / 'reviewer' / 'review.json')
     sealed = {p: sha for name, entry in read(case / 'SEAL.json').items() if name != 'at'
               for p, sha in entry['files'].items()}
     sealed.update({str(p): digest(p) for p in files_of(case / 'inputs')})
