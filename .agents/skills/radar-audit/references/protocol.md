@@ -59,7 +59,10 @@ conclusions from unfinished investigation; record it in the owned sidecar.
 0. **Advisory identity and withdrawal.** Match official identifiers and the underlying
    claim. Give confirmed aliases one case verdict. Keep each source's lifecycle as
    provenance. For a rejection, withdrawal or duplicate, retain the issuer's stated
-   reason, date and replacement IDs. Read the linked advisory's actual claim, follow
+   reason, date and replacement IDs. If the current CVE record omits the original
+   claim, `radar_git.py cve-history ID --until CUTOFF --out EVIDENCE` preserves the
+   issuer records available in the CVE List archive through the case cutoff.
+   Read the linked advisory's actual claim, follow
    the replacement and check the product owner and reporter's explanations. Record
    what was refuted, redirected or remains unresolved in `withdrawal_review`.
    Continue the ordinary audit when only an identifier was retired. Use EVIDENCE_GAP

@@ -292,6 +292,48 @@ def tarball(members, mode="w:gz"):
     return buffer.getvalue()
 
 
+def test_cve_history_recovers_original_claim_and_replacement_ids(tmp_path, monkeypatch):
+    identifier = "CVE-2025-0123"
+    first, last = "a" * 40, "b" * 40
+    date = "2026-08-25T00:00:00Z"
+    commits = [{"sha": last, "date": "2026-09-01T00:00:00Z"}, {"sha": first, "date": date}]
+    issuer = {"orgId": "test-issuer"}
+    replacements = ["CVE-2025-10001", "CVE-2025-10002"]
+    records = {}
+    for sha, state, fields in [(first, "PUBLISHED", {"references": [{"url": "https://example.org/original"}]}),
+                               (last, "REJECTED", {"replacedBy": replacements,
+                                                  "rejectedReasons": [{"lang": "en", "value": "Duplicate."}]})]:
+        record = {"cveMetadata": {"cveId": identifier, "state": state},
+                  "containers": {"cna": {"providerMetadata": issuer, **fields}}}
+        records[sha] = (json.dumps(record, indent=2) + "\n").encode()
+
+    def index(argv, lines):
+        assert lines and "--paginate" in argv and f"path=cves/2025/0xxx/{identifier}.json" in argv
+        assert "until=2026-11-29T00:00:00+00:00" in argv
+        return commits
+
+    monkeypatch.setattr(rg, "run_gh", index)
+    monkeypatch.setattr(rg, "FETCH", lambda url: records[url.split("/")[5]])
+    args = ("cve-history", identifier.lower(), "--until", "2026-11-29T00:00:00Z")
+    receipt = run(tmp_path, *args)
+    assert receipt["exit"] == 0
+    old, new = receipt["result"]["revisions"]
+    assert old["state"] == "PUBLISHED" and old["references"][0]["url"].endswith("/original")
+    assert new["state"] == "REJECTED" and new["replacedBy"] == replacements
+    assert new["rejectedReasons"][0]["value"] == "Duplicate."
+    raw = json.loads((tmp_path / "evidence" / receipt["raw"]["path"]).read_text())
+    for rev in (old, new):
+        data = raw[rev["archive_commit"]].encode()
+        assert data == records[rev["archive_commit"]] and hashlib.sha256(data).hexdigest() == rev["sha256"]
+    records[last] = records[last].replace(identifier.encode(), b"CVE-2025-0999")
+    assert "another CVE" in run(tmp_path, *args)["error"]
+    commits[:] = [{"sha": last, "date": "2026-11-29T00:00:01Z"}]
+    assert "out-of-window" in run(tmp_path, *args)["error"]
+    commits.clear()
+    assert "no archive revisions" in run(tmp_path, *args)["error"]
+    assert "timezone" in run(tmp_path, "cve-history", identifier, "--until", "2026-11-29")["error"]
+
+
 def test_artifact_verifies_digests_and_finds_members(tmp_path, monkeypatch):
     sdist = tarball({"pkg-1.0/server/key-server/app/config.py": b'cors_origins = ["*"]\n',
                      "pkg-1.0/README": b"hi\n"})

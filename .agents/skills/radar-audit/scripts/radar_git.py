@@ -558,6 +558,42 @@ def fetch_url(url):
         return response.read()
 
 
+def cmd_cve_history(args):
+    identifier = args.identifier.upper()
+    match = re.fullmatch(r"CVE-([0-9]{4})-([0-9]{4,})", identifier)
+    if not match:
+        raise ToolError("expected a CVE identifier")
+    cutoff = datetime.fromisoformat(args.until.replace("Z", "+00:00"))
+    if cutoff.tzinfo is None:
+        raise ToolError("the archive cutoff needs a timezone")
+    year, serial = match.groups()
+    path = f"cves/{year}/{int(serial) // 1000}xxx/{identifier}.json"
+    commits = run_gh(["api", "-X", "GET", "repos/CVEProject/cvelistV5/commits", "--paginate",
+                      "-f", f"path={path}", "-f", f"until={cutoff.isoformat()}", "-f", "per_page=100",
+                      "--jq", ".[] | {sha, date: .commit.committer.date}"], lines=True)
+    if not commits:
+        raise ToolError("no archive revisions found for this identifier by the cutoff")
+    revisions, originals = [], {}
+    for commit in reversed(commits):
+        sha = commit["sha"]
+        if not SHA40.fullmatch(sha) or datetime.fromisoformat(commit["date"].replace("Z", "+00:00")) > cutoff:
+            raise ToolError("invalid or out-of-window archive revision")
+        url = f"https://raw.githubusercontent.com/CVEProject/cvelistV5/{sha}/{path}"
+        data = fetch_url(url)
+        record = json.loads(data)
+        meta, cna = record["cveMetadata"], record["containers"]["cna"]
+        if meta["cveId"] != identifier:
+            raise ToolError("archive record identifies another CVE")
+        originals[sha] = data.decode("utf-8")
+        revisions.append({"archive_commit": sha, "archived_at": commit["date"], "url": url,
+                          "sha256": hashlib.sha256(data).hexdigest(), "state": meta["state"],
+                          "issuer": cna["providerMetadata"], "title": cna.get("title"),
+                          "rejectedReasons": cna.get("rejectedReasons", []),
+                          "replacedBy": cna.get("replacedBy", []), "references": cna.get("references", [])})
+    summary = [{key: rev[key] for key in ("archived_at", "state", "replacedBy")} for rev in revisions]
+    return {"id": identifier, "until": args.until, "revisions": revisions}, json.dumps(originals), summary
+
+
 def registry_files(registry, package, version):
     if registry == "crates.io":
         release = quote(version, safe="")
@@ -698,6 +734,10 @@ def parser():
     p.add_argument("--number", type=int, action="append", default=[])
     p.add_argument("--package", metavar="ECOSYSTEM:NAME")
 
+    p = sub.add_parser("cve-history", parents=[common], help="read dated issuer records from the CVE List archive")
+    p.add_argument("identifier")
+    p.add_argument("--until", required=True, metavar="TIMESTAMP", help="case source cutoff with timezone")
+
     p = sub.add_parser("artifact", parents=[common], help="download a published package, verify it, list members")
     p.add_argument("--registry", required=True, choices=["pypi", "npm", "rubygems", "crates.io"])
     p.add_argument("--package", required=True)
@@ -710,7 +750,8 @@ def parser():
 
 
 HANDLERS = {"commit": cmd_commit, "parent-diff": cmd_parent_diff, "landing": cmd_landing,
-            "releases": cmd_releases, "carriers": cmd_carriers, "github": cmd_github, "artifact": cmd_artifact}
+            "releases": cmd_releases, "carriers": cmd_carriers, "github": cmd_github,
+            "cve-history": cmd_cve_history, "artifact": cmd_artifact}
 
 
 def main(argv=None):
@@ -720,7 +761,8 @@ def main(argv=None):
     keys = {"commit": lambda: args.sha[0], "parent-diff": lambda: args.sha, "landing": lambda: args.sha,
             "releases": lambda: args.commit or args.path or "tags",
             "carriers": lambda: (args.blob or [args.pattern or "pattern"])[0],
-            "github": lambda: f"{args.what}-{args.commit or args.slug}", "artifact": lambda: args.package}
+            "github": lambda: f"{args.what}-{args.commit or args.slug}", "cve-history": lambda: args.identifier,
+            "artifact": lambda: args.package}
     key = re.sub(r"[^A-Za-z0-9._-]+", "-", str(keys[args.command]()))[:24]
     name = args.name or f"{args.command}-{key}-{started.replace(':', '').replace('-', '')}"
     body = {"schema": SCHEMA, "command": args.command, "argv": ["radar_git.py", *argv],
