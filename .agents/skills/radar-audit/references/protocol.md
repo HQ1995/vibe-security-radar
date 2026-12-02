@@ -61,7 +61,10 @@ conclusions from unfinished investigation; record it in the owned sidecar.
    provenance. For a rejection, withdrawal or duplicate, retain the issuer's stated
    reason, date and replacement IDs. If the current CVE record omits the original
    claim, `radar_git.py cve-history ID --until CUTOFF --out EVIDENCE` preserves the
-   issuer records available in the CVE List archive through the case cutoff.
+   issuer records available in the CVE List archive through the case cutoff. When
+   citing the receipt, use its file digest and identify the revision in the source
+   locator. If citing a revision's own digest, save its exact UTF-8 bytes from
+   `result.original_records` and cite that file in `research.advisory.evidence`.
    Read the linked advisory's actual claim, follow
    the replacement and check the product owner and reporter's explanations. Record
    what was refuted, redirected or remains unresolved in `withdrawal_review`.
