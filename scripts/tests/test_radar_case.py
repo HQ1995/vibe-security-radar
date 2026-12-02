@@ -750,6 +750,11 @@ def test_focused_negatives_have_a_repeatable_full_audit_sample(env, tmp_path):
     result = radar_case.radar_focus.route(c, info, value, work, facts)
     assert result == {'path': 'expanded', 'reasons': ['negative quality-control sample']}
     assert radar_case.radar_focus.route(c, info, value, work, facts) == result
+    value.update(fixed_release='2.0', affected_versions=['1.0'])
+    facts.setdefault('details', {}).update(fixed_release='2.1', fixed_versions=['2.1'])
+    result = radar_case.radar_focus.route(c, info, value, work, facts)
+    assert result == {'path': 'expanded', 'reasons': ['affected_versions only in primary record',
+                      'fixed_release differs', 'fixed_versions only in blind facts']}
 
 
 def test_return_after_full_adjudication_keeps_the_prior_direct_review(env):

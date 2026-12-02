@@ -176,6 +176,10 @@ Put a `source_locator` on each research dimension (JSON
 field, quoted passage, section or commit and hunk). These become the portable case
 dossier and its claim-to-source index.
 
+Put supported version boundaries and the minimum repair set in the record fields
+(`affected_versions`, `fixed_versions`, `fixed_release`, `minimum_fix_set`) as well as
+explaining them in the research findings. The blind checker uses the same field names in `details`.
+
 ## Verdict rules
 
 - `AI_ROOT_CAUSE` — the vulnerable behavior first enters the tree in an AI-attributed change.

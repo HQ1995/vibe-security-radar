@@ -99,8 +99,14 @@ def route(case, info, record, work, facts):
                    for alias, item in (record.get('withdrawal_review') or {}).items()}
     if withdrawals != blind_details.pop('withdrawal_review', {}):
         reasons.append('withdrawal rationale or replacement')
-    if comparable_details(details) != comparable_details(blind_details):
-        reasons.append('identity, repair set or version boundary')
+    details, blind_details = comparable_details(details), comparable_details(blind_details)
+    for key in sorted(details.keys() | blind_details.keys()):
+        if key not in details:
+            reasons.append(f'{key} only in blind facts')
+        elif key not in blind_details:
+            reasons.append(f'{key} only in primary record')
+        elif details[key] != blind_details[key]:
+            reasons.append(f'{key} differs')
     dossier = info.get('contract', {}).get('case_dossier')
     if dossier and counts.get('UNFINISHED'):
         return {'path': 'sources', 'reasons': [d for d, item in work.items() if item['work_state'] == 'UNFINISHED']}
@@ -139,6 +145,10 @@ def document_prompt(role, info, dimensions, direct):
             'return {"stop":"reason"}.\n')
     if role != 'reviewer':
         head += "Each evidence receipt contains exactly path and sha256. Cite the supplied paths and exact SHA-256 values.\n"
+        target = 'details' if role == 'factcheck' else 'record'
+        head += (f"Put established version fields {RESEARCH_FIELDS['versions']} directly in {target}. "
+                 f"Use that same object for minimum_fix_set, identity_class from {sorted(IDENTITY_CLASSES)} "
+                 f"and disclosure_convention from {sorted(DISCLOSURE_STATES)}. Omit unknown detail fields.\n")
     if role == 'factcheck':
         return head + ("Read the original documents independently. In basis name the strongest counterevidence or the missing primary source that could overturn the case. Return these facts without any earlier conclusion: " + ', '.join(KEYS)
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
@@ -146,9 +156,6 @@ def document_prompt(role, info, dimensions, direct):
                        f"and marker states from {sorted(FIX_MARKER_STATES)}. "
                        "For EVIDENCE_GAP include a top-level missing_dimensions list of unresolved research dimensions "
                        "(advisory, mechanism, bic, ai, fix, versions). Use null for missing edit IDs. "
-                       f"In details, put established version fields directly under their record keys {RESEARCH_FIELDS['versions']}. "
-                       f"Include minimum_fix_set, identity_class from {sorted(IDENTITY_CLASSES)} and disclosure_convention from "
-                       f"{sorted(DISCLOSURE_STATES)} when established. Omit unknown detail fields. "
                        "For each retired ID, add details.withdrawal_review keyed by uppercase ID, with assessment "
                        "(claim_refuted, identifier_only or undetermined) and sorted uppercase replaced_by IDs.")
     if role == 'reviewer':
