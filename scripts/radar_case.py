@@ -182,7 +182,7 @@ def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
         if fetch and advisory.upper().startswith('CVE-'):
             cna = fetch(advisory, dest / f'{number:02d}-{advisory}-CNA.json', issuer=True)
             sources.append({'id': advisory, **cna})
-        elif (fetch and advisory.upper().startswith('GHSA-') and entry.get('status') == 404
+        elif (fetch and advisory.upper().startswith('GHSA-')
               and re.fullmatch(r'[A-Za-z0-9-]+/[\w.-]+', row.get('repo') or '', re.ASCII)
               and row['repo'].split('/')[1] not in {'.', '..'}):
             maintainer = fetch(advisory, dest / f'{number:02d}-{advisory}-repository.json', repo=row['repo'])

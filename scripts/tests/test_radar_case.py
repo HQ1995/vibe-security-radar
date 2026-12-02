@@ -813,7 +813,8 @@ def test_prepare_retries_the_real_ledger_receipt_path(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('returned_id,retained', [('GHSA-2222-3333-4444', True), ('GHSA-5555-6666-7777', False)])
-def test_global_404_keeps_receipt_and_checks_public_repository_advisory(tmp_path, monkeypatch, returned_id, retained):
+@pytest.mark.parametrize('global_status', [200, 404])
+def test_keep_global_and_public_repository_advisories(tmp_path, monkeypatch, returned_id, retained, global_status):
     import io
     import urllib.error
     target = 'GHSA-2222-3333-4444'
@@ -821,9 +822,10 @@ def test_global_404_keeps_receipt_and_checks_public_repository_advisory(tmp_path
     class Opener:
         def open(self, request, timeout):
             requests.append(request)
-            if '/repos/' not in request.full_url:
+            if '/repos/' not in request.full_url and global_status == 404:
                 raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, io.BytesIO(b'{}'))
-            response = io.BytesIO(json.dumps({'ghsa_id': returned_id, 'state': 'published'}).encode())
+            body = {'ghsa_id': target} if '/repos/' not in request.full_url else {'ghsa_id': returned_id, 'state': 'published'}
+            response = io.BytesIO(json.dumps(body).encode())
             response.status = 200
             return response
     monkeypatch.setenv('GITHUB_TOKEN', 'fixture-only')
@@ -832,8 +834,8 @@ def test_global_404_keeps_receipt_and_checks_public_repository_advisory(tmp_path
     dest = tmp_path / 'inputs'
     radar_case.neutral_packet(dest, {'class_id': 'one', 'advisory_ids': [target], 'repo': 'Owner/Project'}, 'cutoff', radar_case.fetch_advisory)
     sources = radar_case.read(dest / 'SOURCES.json')['sources']
-    assert [s['status'] for s in sources] == [404, 200]
-    assert [s['retained'] for s in sources] == [False, retained]
+    assert [s['status'] for s in sources] == [global_status, 200]
+    assert [s['retained'] for s in sources] == [global_status == 200, retained]
     assert requests[-1].full_url.endswith('/repos/Owner/Project/security-advisories/' + target)
     assert not requests[-1].has_header('Authorization')
     assert all(digest(dest / s['file']) == s['sha256'] for s in sources)

@@ -44,8 +44,8 @@ events and status, stops loops and times out stalled sessions. A safety refusal 
 operating stop ends the run.
 
 For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
-If a global GHSA lookup returns 404, `prepare` also checks the public repository
-advisory when the ledger names a GitHub repository. Both receipts stay in the source index.
+When the ledger names a GitHub repository, `prepare` captures both the global GHSA
+and the public repository advisory. Compare their disposition and release fields.
 If the CNA links an unlisted GHSA, compare the identifiers in the published repository advisory.
 After an alias is added to the ledger, `next` or another `prepare` refreshes an unassigned case.
 The case keeps its claim and prior packet, and both blind readers receive the expanded identity.
