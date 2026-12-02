@@ -150,7 +150,9 @@ conclusions from unfinished investigation; record it in the owned sidecar.
    ancestry and by content (`--path` with `--pattern` for a backport; it warns when the
    pattern already matches the commit's parent, and lists unreadable versions as
    unknown); `artifact`
-   checks a published package's files against its registry digest. When the first fixed
+   checks a published package's files against its registry digest. For Rust use
+   `--registry crates.io` and compare the published crate's `.cargo_vcs_info.json` to
+   the release history when the registry and Git tags differ. When the first fixed
    tag is a prerelease, report its publication and the first fixed stable release separately.
    If a file disappears,
    look for the implementation under other paths in that tag or package before recording removal.

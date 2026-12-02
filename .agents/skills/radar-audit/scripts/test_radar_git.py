@@ -302,7 +302,12 @@ def test_artifact_verifies_digests_and_finds_members(tmp_path, monkeypatch):
                                            b"def acquire_certificate\n  store\nend\n"}),
                    "metadata.gz": b""}, mode="w")
     npm = tarball({"package/index.js": b"module.exports = 1\n"})
+    crate = tarball({"demo-crate-0.2.6/.cargo_vcs_info.json": b"{}"})
     urls = {
+        "https://crates.io/api/v1/crates/Demo_Crate/0.2.6": json.dumps({"version": {
+            "crate": "demo-crate", "num": "0.2.6", "checksum": hashlib.sha256(crate).hexdigest(),
+            "created_at": "2026-07-10T15:16:37Z"}}).encode(),
+        "https://static.crates.io/crates/demo-crate/demo-crate-0.2.6.crate": crate,
         "https://pypi.org/pypi/pkg/1.0/json": json.dumps({"urls": [
             {"filename": "pkg-1.0.tar.gz", "url": "https://files/pkg-1.0.tar.gz", "packagetype": "sdist",
              "digests": {"sha256": hashlib.sha256(sdist).hexdigest()}},
@@ -331,3 +336,7 @@ def test_artifact_verifies_digests_and_finds_members(tmp_path, monkeypatch):
     npm_row = run(tmp_path, "artifact", "--registry", "npm", "--package", "@scope/lib", "--version", "1.2.3",
                   "--dest", str(dest))["result"]["versions"][0]["files"][0]
     assert npm_row["digest_ok"] and npm_row["members_total"] == 1
+    crate_row = run(tmp_path, "artifact", "--registry", "crates.io", "--package", "Demo_Crate", "--version", "0.2.6",
+                    "--dest", str(dest), "--glob", "*/.cargo_vcs_info.json")["result"]["versions"][0]["files"][0]
+    assert crate_row["digest_ok"] and crate_row["published"] == "2026-07-10T15:16:37Z"
+    assert crate_row["glob_matches"] == ["demo-crate-0.2.6/.cargo_vcs_info.json"]

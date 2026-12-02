@@ -559,6 +559,16 @@ def fetch_url(url):
 
 
 def registry_files(registry, package, version):
+    if registry == "crates.io":
+        release = quote(version, safe="")
+        meta = json.loads(fetch_url(f"https://crates.io/api/v1/crates/{quote(package, safe='')}/{release}"))["version"]
+        name = meta["crate"]
+        if name.lower().replace("_", "-") != package.lower().replace("_", "-") or meta["num"] != version:
+            raise ToolError("registry returned a different crate or version")
+        crate = quote(name, safe="")
+        filename = f"{crate}-{release}.crate"
+        return [{"filename": filename, "url": f"https://static.crates.io/crates/{crate}/{filename}",
+                 "kind": "crate", "published": meta["created_at"], "algorithm": "sha256", "expected": meta["checksum"]}]
     if registry == "pypi":
         meta = json.loads(fetch_url(f"https://pypi.org/pypi/{package}/{version}/json"))
         return [{"filename": f["filename"], "url": f["url"], "kind": f["packagetype"],
@@ -689,7 +699,7 @@ def parser():
     p.add_argument("--package", metavar="ECOSYSTEM:NAME")
 
     p = sub.add_parser("artifact", parents=[common], help="download a published package, verify it, list members")
-    p.add_argument("--registry", required=True, choices=["pypi", "npm", "rubygems"])
+    p.add_argument("--registry", required=True, choices=["pypi", "npm", "rubygems", "crates.io"])
     p.add_argument("--package", required=True)
     p.add_argument("--version", action="append", required=True)
     p.add_argument("--dest", required=True, help="scratch directory for the downloaded files")
