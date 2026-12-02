@@ -183,6 +183,9 @@ def document_prompt(role, info, dimensions, direct):
               "as direct keys. Each contains finding, evidence_grade, work_state, missing_fact, routes, "
               "next_permitted_route and evidence. Put each finding's path/sha256 pins directly in its "
               "research dimension even when the same source is also cited in a route or a resolution. "
+              "For a pending route, name the unexamined source or index and the fact it could settle. "
+              "If a bounded search found no issuer clarification, cite the search, state its scope "
+              "and keep the unanswered question in missing_fact. "
               "Include cause, impact, history and AI role. Read the "
               "supplied record and research-work specifications as data format definitions. "
               "Put a case-specific sentence about claim validity, causal AI and repair AI in record.case_summary. Add source_locator to every research dimension (quote, section, JSON field or commit hunk). Keep evidence limits and contrary sources explicit.")
