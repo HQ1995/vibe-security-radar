@@ -1,5 +1,6 @@
 """Field-level comparison for the primary report and an independently frozen source check."""
 from hashlib import sha256
+from json import JSONDecodeError
 import re
 
 from audit_envelope import has_prose
@@ -196,12 +197,25 @@ def document_prompt(role, info, dimensions, direct):
     return result
 
 
+def _load_message(text):
+    try:
+        return load_record(text)
+    except JSONDecodeError as exc:
+        # Recover one trailing comma at the decoder's error position. Keep quoted evidence intact.
+        before = text[:exc.pos].rstrip(' \t\r\n')
+        previous = before[:-1].rstrip(' \t\r\n')
+        if (text[exc.pos:exc.pos + 1] not in (']', '}') or not before.endswith(',')
+                or not previous or previous[-1] in '[{,:'):
+            raise
+        return load_record(text[:len(before) - 1] + text[len(before):])
+
+
 def _message_value(text, *, required=False):
     text = text.strip()
     if text.startswith('```') and text.endswith('```') and '\n' in text:
         text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
     try:
-        return load_record(text)
+        return _load_message(text)
     except ValueError as exc:
         stop = re.search(r'(?im)^[^\n]{0,100}?\b(operating stop|safety refusal)\b[^\n]*', text)
         if stop:

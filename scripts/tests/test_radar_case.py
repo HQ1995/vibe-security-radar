@@ -1053,6 +1053,15 @@ def test_document_delivery_separates_progress_and_preserves_stops():
         assert parse({**response, 'output': [message('final_answer', duplicate), warning]})['stop']
 
 
+def test_document_trailing_comma_preserves_values_and_rejects_ambiguous_input():
+    parse = radar_case.radar_focus._load_message
+    assert parse('{"a": {"quote": ",}", }, "b": []}') == {'a': {'quote': ',}'}, 'b': []}
+    assert parse('{"a": [1,\n]}') == {'a': [1]}
+    for invalid in ('{"a": [,]}', '{,}', '{"a": 1,,}', '{"a": 1, "a": 2,}', '{"a": [1,}'):
+        with pytest.raises(ValueError):
+            parse(invalid)
+
+
 def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
     c, pin = focused_pair(tmp_path)
     radar_case.seal('focus', '001')
