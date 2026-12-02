@@ -432,23 +432,26 @@ def published_cases(rows: list[dict], overlays: "Overlays") -> tuple[list[dict],
         for item in (overlays.overrides.get("drop_class_ids") or [])
     }
     canonical_evidence_classes: set[str] = set()
-    canonical_research_classes: set[str] = set()
     cases: list[dict] = []
     for row in rows:
         if not publishable(row, drop_class_ids):
             continue
         if "code_evidence" in row:
             canonical_evidence_classes.add(str(row.get("class_id") or "").lower())
-        if "causal_research" in row and "code_evidence" in row:
-            canonical_research_classes.add(row["class_id"])
         case = build_case(row, overlays)
+        unknown = set(official_ids_of(case)) - {key.upper() for key in row["advisory_ids"]}
+        if unknown:
+            raise ValueError(f"{row['class_id']}: public identifiers absent from the ledger row: {sorted(unknown)}")
         case["aliases"] = [
             item
             for item in case["aliases"]
             if item.upper() != case["case_id"].upper()
         ]
         cases.append(case)
-    merged = merge_duplicate_identities(cases, canonical_class_ids=canonical_research_classes)
+    merged = merge_duplicate_identities(cases)
+    if len(merged) != len(cases):
+        missing = {item["class_id"] for item in cases} - {item["class_id"] for item in merged}
+        raise ValueError(f"public identifiers overlap across canonical ledger rows; reconcile {sorted(missing)}")
     return merged, canonical_evidence_classes
 
 

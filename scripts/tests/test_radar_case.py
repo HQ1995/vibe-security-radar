@@ -72,6 +72,10 @@ class FakeLedger:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    import radar_pass
+    site = tmp_path / 'public.json'
+    radar_case.write(site, {'snapshot': {'generated_at': '2026-11-29', 'ledger_reviewed': 0}, 'cases': []})
+    monkeypatch.setattr(radar_pass, 'PUBLIC_DATA', site)
     monkeypatch.setattr(radar_case, 'RESEARCH', tmp_path / 'research')
     monkeypatch.setattr(claims, 'DEFAULT_CLAIMS', tmp_path / 'claims.jsonl')
     fake = FakeLedger({cid: {'class_id': cid, 'status': 'UNANALYZED', 'advisory_ids': [aid], 'repo': 'example/project'}
@@ -838,6 +842,52 @@ def test_cna_links_are_evidence_until_the_identity_is_confirmed(tmp_path):
     assert radar_case.read(folder / referenced[0]['file']) == {'ghsa_id': linked}
     assert len([s for s in sources if s['id'] == known]) == 2
     assert list(radar_case.cna_repository_advisories(folder / f'00-{cve}-CNA.json', other)) == []
+
+
+def test_public_review_priority_and_post_freeze_fold(env, tmp_path, monkeypatch):
+    import radar_pass
+    fake, _ = env
+    site = tmp_path / 'site.json'
+    radar_case.write(site, {'snapshot': {'generated_at': '2026-11-29', 'ledger_reviewed': 1},
+                            'cases': [{'case_id': IDS['alias-b'].upper()}]})
+    monkeypatch.setattr(radar_pass, 'PUBLIC_DATA', site)
+    rows = [item['row'].copy() for item in fake.rows.values()]
+    ledger, out = tmp_path / 'ledger', tmp_path / 'pass'
+    def save():
+        ledger.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+    save()
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['class_id'] == 'alias-b'
+    rows[1]['duplicate_of_class_id'] = 'alias-a'
+    rows[0]['advisory_ids'] = list(IDS.values())
+    save()
+    report = radar_pass.progress(out, ledger)
+    assert report['canonical'] == 2 and report['ledger']['canonical'] == 1
+    assert report['by_state'] == {'UNSTARTED': 1, 'FOLDED': 1}
+    assert report['identity']['invalid_folds'] == {}
+    assert report['publication']['by_pass_state'] == {'UNSTARTED': 1}
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['class_id'] == 'alias-a'
+
+
+def test_reconciliation_counts_unique_reviewed_pages_and_exposes_conflicts():
+    import radar_pass
+    def row(*ids, status='AI_ROOT_CAUSE', target=None):
+        return {'status': status, 'advisory_ids': ids, 'duplicate_of_class_id': target}
+    rows = {'a': row('a1', 'a2'), 'b': row('b1', 'shared'), 'c': row('C1', 'SHARED'),
+            'd': row('d1'), 'e': row('e1', status='NOT_AI'), 'old': row('a2', target='a'),
+            'broken': row('orphan', target='absent')}
+    public = {'snapshot': {'generated_at': 'yesterday', 'ledger_reviewed': 3},
+              'cases': [{'case_id': 'A1', 'aliases': ['A2']}, {'case_id': 'SHARED'},
+                        {'case_id': 'b1', 'aliases': ['missing']}, {'case_id': 'E1'}]}
+    result = radar_pass.reconcile(rows, public, {'a': 'VERIFIED_AND_LANDED', 'b': 'VERIFIED_BLOCKED'})
+    assert result['ledger']['canonical'] == result['ledger']['terminal'] == 5
+    assert result['ledger']['ai_positive'] == 4
+    assert result['publication']['by_pass_state'] == {'VERIFIED_AND_LANDED': 1, 'UNRESOLVED_IDENTITY': 2,
+                                                      'OUTSIDE_PASS': 1}
+    assert result['publication']['reviewed_and_landed_this_pass'] == 1
+    assert result['identity'] == {'shared_ledger_ids': {'SHARED': ['b', 'c']}, 'invalid_folds': {'broken': 'absent'},
+                                  'missing_public_ids': {'b1': ['MISSING']}, 'unresolved_public_pages': {'SHARED': ['b', 'c']},
+                                  'multiple_pages_per_case': {}, 'public_cases_no_longer_positive': ['e']}
 
 
 def test_next_prefers_priority_and_resumes_without_a_second_claim(env, tmp_path):

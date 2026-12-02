@@ -896,6 +896,18 @@ def test_duplicate_merge_preserves_resolved_sha_sets() -> None:
     assert merged[0]["minimum_fix_set"] == ["e" * 40]
 
 
+def test_publisher_rejects_foreign_alias_and_two_canonical_owners(monkeypatch) -> None:
+    row = {**_ledger_row(), "advisory_ids": ["CVE-2026-12345"]}
+    def project(source, _):
+        return {"case_id": "CVE-2026-12345", "aliases": [], "class_id": source["class_id"]}
+    monkeypatch.setattr(publish_tp_ledger, "build_case", project)
+    overlays = publish_tp_ledger.Overlays()
+    with pytest.raises(ValueError, match="absent from the ledger row"):
+        publish_tp_ledger.published_cases([{**row, "advisory_ids": ["CVE-2026-22222"]}], overlays)
+    with pytest.raises(ValueError, match="across canonical ledger rows"):
+        publish_tp_ledger.published_cases([row, {**row, "class_id": "other"}], overlays)
+
+
 def test_identity_replacement_does_not_reuse_a_dropped_by_class_cache() -> None:
     stale = {
         "case_id": "GHSA-1111-2222-3333",

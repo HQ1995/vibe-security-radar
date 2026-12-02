@@ -39,6 +39,12 @@ A row holds only the fields below; earlier fields remain in `ledger_versions`.
   canonical row and status. An ambiguous identifier needs source reconciliation.
   Source lifecycle values belong in `causal_research.advisory_aliases`; issuer
   rationales and replacement links belong in `causal_research.withdrawal_review`.
+- A maintainer can group several findings in one advisory. For example, both
+  [CVE-2026-56264](https://www.cve.org/CVERecord?id=CVE-2026-56264) and
+  [CVE-2026-56266](https://www.cve.org/CVERecord?id=CVE-2026-56266) cite the same
+  [Crawl4AI advisory](https://github.com/unclecode/crawl4ai/security/advisories/GHSA-365w-hqf6-vxfg)
+  for distinct issues. Look these up by CVE. The shared GHSA remains visible in
+  `status` under `identity.shared_ledger_ids`.
 - `status`: `UNANALYZED`, `PARTIALLY_ANALYZED`, or terminal `AI_ROOT_CAUSE`,
   `AI_CODE_FLAWED`, `NOT_AI`, `BLOCKED`, `FALSE_POSITIVE`.
   `EVIDENCE_GAP` is an audit verdict; it lands as `BLOCKED`.

@@ -1,7 +1,7 @@
 """Freeze the canonical review population and count independent reviews from this pass."""
 import argparse
 import fcntl
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 import json
 from pathlib import Path
@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 import radar_case as case
 import ledger_store
+
+PUBLIC_DATA = case.REPO / "web/src/generated/research-data.json"
 
 
 def freeze(out, ledger, cutoff, batch_size):
@@ -114,9 +116,10 @@ def review_state(directory, info, state, current):
     return "VERIFIED_BLOCKED" if blocked else "VERIFIED_AND_LANDED"
 
 
-def pass_cases(out, ledger):
+def pass_cases(out, ledger, current=None):
     meta = case.read(out / "pass.json")
-    current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
+    if current is None:
+        current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
     seen = set()
     for run, expected in meta["batches"].items():
         path = out / f"{run}.txt"
@@ -150,22 +153,85 @@ def pass_cases(out, ledger):
                 states[cid] = phase
                 prepared[cid] = directory
         for cid, phase in states.items():
-            yield run, cid, phase, prepared.get(cid), current.get(cid)
+            row = current.get(cid)
+            if row is None:
+                phase = "MISSING_FROM_LEDGER"
+            elif row.get("duplicate_of_class_id"):
+                phase = "FOLDED"
+            yield run, cid, phase, prepared.get(cid), row
     if len(seen) != meta["canonical"]:
         raise ValueError("frozen denominator changed")
 
 
+def published_ids(page):
+    return {key.upper() for key in [page["case_id"], *page.get("aliases", [])]}
+
+
+def reconcile(current, public, phases):
+    canonical = {cid: row for cid, row in current.items() if not row.get("duplicate_of_class_id")}
+    statuses = Counter(row["status"] for row in canonical.values())
+    owners = defaultdict(set)
+    for cid, row in canonical.items():
+        for key in row["advisory_ids"]:
+            owners[key.upper()].add(cid)
+    invalid_folds = {}
+    for cid, row in current.items():
+        target = row.get("duplicate_of_class_id")
+        if target and (target not in canonical or
+                       any(target not in owners.get(key.upper(), ()) for key in row["advisory_ids"])):
+            invalid_folds[cid] = target
+
+    pages_by_owner = defaultdict(list)
+    missing, ambiguous = {}, {}
+    for page in public["cases"]:
+        page_id, ids = page["case_id"], published_ids(page)
+        absent = {key for key in ids if key not in owners}
+        if absent:
+            missing[page_id] = sorted(absent)
+        matches = {cid for key in ids for cid in owners.get(key, ())}
+        if len(matches) == 1:
+            pages_by_owner[matches.pop()].append(page_id)
+        else:
+            ambiguous[page_id] = sorted(matches)
+
+    positives = {cid for cid, row in canonical.items() if row["status"] in ledger_store.AI_STATUSES}
+    unique_pages = {cid for cid, pages in pages_by_owner.items() if len(pages) == 1 and pages[0] not in missing}
+    public_states = Counter(phases.get(cid, "OUTSIDE_PASS") for cid in unique_pages)
+    if len(public["cases"]) > len(unique_pages):
+        public_states["UNRESOLVED_IDENTITY"] = len(public["cases"]) - len(unique_pages)
+    snapshot = public["snapshot"]
+    return {
+        "ledger": {"rows": len(current), "canonical": len(canonical), "folded": len(current) - len(canonical),
+                   "terminal": sum(statuses[s] for s in ledger_store.TERMINAL_STATUSES),
+                   "ai_positive": len(positives), "by_status": dict(statuses),
+                   "canonical_outside_pass": len(canonical.keys() - phases.keys())},
+        "publication": {"snapshot_at": snapshot["generated_at"], "cases": len(public["cases"]),
+                        "terminal_at_snapshot": snapshot["ledger_reviewed"], "by_pass_state": dict(public_states),
+                        "reviewed_and_landed_this_pass": public_states["VERIFIED_AND_LANDED"] + public_states["VERIFIED_BLOCKED"],
+                        "positive_without_unique_page": sorted(positives - unique_pages)},
+        "identity": {"shared_ledger_ids": {key: sorted(ids) for key, ids in owners.items() if len(ids) > 1},
+                     "invalid_folds": invalid_folds, "missing_public_ids": missing,
+                     "unresolved_public_pages": ambiguous,
+                     "multiple_pages_per_case": {cid: pages for cid, pages in pages_by_owner.items() if len(pages) > 1},
+                     "public_cases_no_longer_positive": sorted(pages_by_owner.keys() - positives)},
+    }
+
+
 def progress(out, ledger):
+    current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
     counts, verdicts = Counter(), Counter()
-    for _, _, phase, _, row in pass_cases(out, ledger):
+    phases = {}
+    for _, cid, phase, _, row in pass_cases(out, ledger, current):
+        phases[cid] = phase
         counts[phase] += 1
         if phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED"}:
             verdicts[row["status"]] += 1
-    return {"canonical": sum(counts.values()), "verified": counts["REVIEW_ACCEPTED"] + counts["VERIFIED_AND_LANDED"],
+    return {"pass_name": out.name, "canonical": sum(counts.values()),
+            "verified": counts["REVIEW_ACCEPTED"] + counts["VERIFIED_AND_LANDED"],
             "verified_and_landed": counts["VERIFIED_AND_LANDED"], "reviewed_and_landed": sum(verdicts.values()),
             "attribution_classified": sum(verdicts[s] for s in ("AI_ROOT_CAUSE", "AI_CODE_FLAWED", "NOT_AI")),
             "claim_refuted": verdicts["FALSE_POSITIVE"], "attribution_unresolved": verdicts["BLOCKED"],
-            "by_state": dict(counts)}
+            "by_state": dict(counts), **reconcile(current, case.read(PUBLIC_DATA), phases)}
 
 
 def source_hints(inputs, row):
@@ -235,12 +301,14 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
     if set(rank) - {cid for _, cid, *_ in records}:
         raise ValueError("priority list contains a case outside this pass")
     ready = {"REVIEW_ACCEPTED": 0, "RESEARCH_BLOCKED": 0, "CHECKED": 1, "SEALED": 1}
-    records.sort(key=lambda item: (item[3] is None, ready.get(item[2], 2), rank.get(item[1], len(rank))))
+    public = {key for page in case.read(PUBLIC_DATA)["cases"] for key in published_ids(page)}
+    records.sort(key=lambda item: (item[3] is None, ready.get(item[2], 2), rank.get(item[1], len(rank)),
+                                   not any(key.upper() in public for key in (item[4] or {}).get("advisory_ids", []))))
     for run, cid, phase, directory, row in records:
         if new_only and directory is not None:
             continue
         root = case.run_dir(run)
-        if not row or phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "STOPPED"} or (root / "STOP").exists():
+        if not row or phase in {"FOLDED", "VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "STOPPED"} or (root / "STOP").exists():
             continue
         if (root / "run.json").is_file() and case.read(root / "run.json")["leader"] != leader:
             continue
@@ -324,7 +392,9 @@ if __name__ == "__main__":
     new.add_argument("directory", type=Path)
     new.add_argument("--batch-size", type=int, default=50)
     new.add_argument("--cutoff", required=True)
-    sub.add_parser("status").add_argument("directory", type=Path)
+    status = sub.add_parser("status")
+    status.add_argument("directory", nargs="?", type=Path, help="defaults to the active pass")
+    status.add_argument("--verify-export", action="store_true", help="check the export digest against Neon")
     nxt = sub.add_parser("next", help="resume or claim one available case from the active pass")
     nxt.add_argument("directory", nargs="?", type=Path)
     nxt.add_argument("--leader")
@@ -336,5 +406,14 @@ if __name__ == "__main__":
     elif args.command == "next":
         result = resume(args.directory, args.leader, new_only=args.new)
     else:
-        result = progress(args.directory, ledger)
+        out = args.directory or Path(case.read(case.REPO / ".ai-slop/state/active-pass.json")["directory"])
+        if args.verify_export:
+            verified_digest = ledger_store.snapshot_sha256()
+            if case.digest(ledger) != verified_digest:
+                raise SystemExit("ledger export differs from Neon; refresh it before reporting progress")
+        result = progress(out, ledger)
+        if args.verify_export:
+            if case.digest(ledger) != verified_digest:
+                raise SystemExit("ledger export changed during reconciliation; retry status")
+            result["ledger"]["verified_export_sha256"] = verified_digest
     print(json.dumps(result, sort_keys=True))

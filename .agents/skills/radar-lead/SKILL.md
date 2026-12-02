@@ -26,6 +26,7 @@ While another case is being researched, `next --new` claims one unstarted case u
 frozen pass once with `next DIRECTORY --leader NAME`. Keep the previous judgment in
 the leader session and give the blind roles only the original sources. A pass-local
 `priority.txt` may list class IDs for earlier review within the frozen population.
+Among other unstarted cases, `next` selects cases from the committed public snapshot first.
 
 For explicit batch selection, write a manifest with one `class_id` per line. For new advisories, take the manifest that
 [radar-incremental](../radar-incremental/SKILL.md) admitted. For the existing ledger, read the
@@ -59,8 +60,13 @@ sidecar and summary. Use `--auditors N` to request the prior full-report design.
 runs keep their recorded method.
 
 For a full pass, freeze the verified export with `scripts/radar_pass.py freeze`. Use the
-frozen manifest stem and cutoff for each batch. `radar_pass.py status` counts reviewed
-and landed cases against that population. Foreign claims remain on hold.
+frozen manifest stem and cutoff for each batch. For a progress report or handoff, run
+`.venv/bin/python scripts/radar_pass.py status --verify-export`. With no directory it reads
+the active pass without claiming a case. Report the current canonical and terminal counts,
+the dated public catalog and its reviewed subset, and the reviews landed in the frozen pass.
+Folded cases remain in the frozen count and are skipped on selection. List unresolved
+identifier mappings separately. A shared advisory can describe multiple vulnerabilities.
+Foreign claims remain on hold.
 
 ## 3. Run each case
 
