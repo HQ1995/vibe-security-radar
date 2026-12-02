@@ -616,6 +616,22 @@ def test_return_archives_direct_review_before_independent_escalation(env, tmp_pa
     assert 'Alias conflict.' not in blind_prompt and 'Which alias is keyed?' not in blind_prompt
 
 
+def test_adjudicator_sees_which_sealed_fields_disagree(env, tmp_path):
+    c, _ = focused_pair(tmp_path, blind_verdict='EVIDENCE_GAP')
+    assert radar_case.seal('focus', '001')['phase'] == 'EXPANDED'
+    role = 'auditor2'
+    assignment = radar_case.prompt('focus', '001', role, 'model-b', host='magpie-documents')
+    assert 'Sealed auditor differences' not in assignment
+    draft = radar_case.read(c / 'auditor1/submission.json')
+    draft['record']['verdict'] = 'EVIDENCE_GAP'
+    source = c / 'scratch' / role / 'submission.json'
+    radar_case.write(source, draft)
+    radar_case.radar_submission.render(c / role, source)
+    assert radar_case.seal('focus', '001')['phase'] == 'SEALED'
+    assignment = radar_case.prompt('focus', '001', 'adjudicator', 'model-strong', host='magpie-documents')
+    assert 'Sealed auditor differences by resolution dimension: {"advisory": ["verdict"]}' in assignment
+
+
 def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
     fake, _ = env
     c, pin = focused_pair(tmp_path, blind_verdict='EVIDENCE_GAP')

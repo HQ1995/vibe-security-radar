@@ -430,6 +430,11 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
             errors = {lane: sealed[lane]['record_gate'] for lane in lanes if sealed[lane]['record_gate']}
             if errors:
                 text += f"\nInclude a structured input_quality resolution for these sealed input errors: {json.dumps(errors)}"
+    if role == 'adjudicator':
+        records = {lane: read(case / lane / 'record.json') for lane in lanes}
+        differences = {dim: list(fields) for dim, fields in research_differences_many(records).items()}
+        text += (f"\nSealed auditor differences by resolution dimension: {json.dumps(differences)}. "
+                 "Explain each listed dimension in decision.resolutions, plus any dimension where your final record differs.")
     if method and role in ('adjudicator', 'reviewer'):
         versions = [int(m[1]) for directory in case.glob('reviewer-v*')
                     if (m := re.fullmatch(r'reviewer-v(\d+)', directory.name))]
