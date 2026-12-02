@@ -591,7 +591,7 @@ def cmd_cve_history(args):
                           "rejectedReasons": cna.get("rejectedReasons", []),
                           "replacedBy": cna.get("replacedBy", []), "references": cna.get("references", [])})
     summary = [{key: rev[key] for key in ("archived_at", "state", "replacedBy")} for rev in revisions]
-    return {"id": identifier, "until": args.until, "revisions": revisions}, json.dumps(originals), summary
+    return {"id": identifier, "until": args.until, "revisions": revisions, "original_records": originals}, None, summary
 
 
 def registry_files(registry, package, version):

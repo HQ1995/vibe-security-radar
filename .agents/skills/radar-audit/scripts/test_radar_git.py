@@ -321,7 +321,7 @@ def test_cve_history_recovers_original_claim_and_replacement_ids(tmp_path, monke
     assert old["state"] == "PUBLISHED" and old["references"][0]["url"].endswith("/original")
     assert new["state"] == "REJECTED" and new["replacedBy"] == replacements
     assert new["rejectedReasons"][0]["value"] == "Duplicate."
-    raw = json.loads((tmp_path / "evidence" / receipt["raw"]["path"]).read_text())
+    raw = receipt["result"]["original_records"]
     for rev in (old, new):
         data = raw[rev["archive_commit"]].encode()
         assert data == records[rev["archive_commit"]] and hashlib.sha256(data).hexdigest() == rev["sha256"]
