@@ -64,12 +64,12 @@ and landed cases against that population. Foreign claims remain on hold.
 
 ## 3. Run each case
 
-1. Prompt `auditor1` on the primary model and `factcheck` on a different auditor model.
-   Give both the original neutral source documents and the same attribution definition. Include
-   the full issuer rationale for a retired ID. For a claimed AI introduction, supply the
-   maintainer's scoped claim, the parent-to-member change and its landing. Titles and file
-   lists alone leave that question open. Each gets a fresh session. Use published
-   source documents for focused reviews. The blind checker writes one evidence-backed
+1. Start `auditor1` and `factcheck` in fresh sessions on different models, using the primary
+   model for `auditor1`. Give both the original published documents and the same attribution definition. Include
+   the full issuer rationale for a retired ID. For a possible AI contribution, supply the
+   maintainer's claim, the authoring change against its parent, and its landing. If a later
+   change added a feature, include the evidence tying that feature to the advisory or repair.
+   The blind checker writes one evidence-backed
    `facts.json`; it can finish before the primary.
 2. Run `seal`. It freezes the blind answer, checks the primary's full draft and routes
    the case. Collect missing primary material before routing an unfinished investigation. A proposed
