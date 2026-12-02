@@ -243,7 +243,7 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
                 manifest.write_text(cid + "\n")
                 case.prepare(run, manifest, leader, meta["cutoff"], fetch=fetch)
             directory = next(p for p in case.cases(run) if case.read(p / "case.json")["class_id"] == cid)
-        state = case.state_of(directory)
+        state = case.case_status(directory)
         if state["phase"] == "FOREIGN_HOLD":
             continue
         record = row.get("causal_research") or {}

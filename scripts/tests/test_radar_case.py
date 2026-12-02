@@ -1214,6 +1214,34 @@ def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
     assert radar_case.read(c / 'case.json') == assigned
 
 
+def test_resume_reports_existing_assignments_and_leaves_validation_to_seal(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    radar_case.write(radar_case.MODELS, {**radar_case.roster(), 'primary': ['primary-model']})
+    ledger = tmp_path / 'snapshot'
+    ledger.write_text(json.dumps(fake.rows['alias-a']['row']) + '\n')
+    out = tmp_path / 'pass'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    def resume():
+        return radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    first = resume()
+    run, key = first['run'], first['case']
+    directory = radar_case.case_dir(run, key)
+    radar_case.prompt(run, key, 'auditor1', 'primary-model')
+    assert resume()['next'] == 'Prompt factcheck.'
+    radar_case.prompt(run, key, 'factcheck', 'model-a')
+    (directory / 'factcheck/facts.json').write_text('{}')
+    assert resume()['next'] == 'Check the existing assignments for auditor1.'
+    for name in radar_case.LANE_FILES:
+        (directory / 'auditor1' / name).write_text('{}')
+    assert resume()['next'] == radar_case.status(run)[0]['next'] == 'Run seal to validate the submitted files.'
+    assert resume()['phase'] == 'PREPARED' and not (directory / 'SEAL.json').exists()
+    radar_case.set_state(directory, 'SEALED', reopened=1, next='Resolve the returned question.')
+    assert radar_case.status(run)[0]['next'] == 'Resolve the returned question.'
+    (directory.parent / 'STOP').write_text('Stopped')
+    assert radar_case.status(run)[0]['run_stopped']
+
+
 def test_next_new_preserves_the_open_case_and_frozen_population(env, tmp_path):
     import radar_pass
     fake, _ = env

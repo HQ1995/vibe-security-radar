@@ -1240,8 +1240,40 @@ def compare(run: str, key: str) -> dict:
             'differences': short(research_differences_many(records))}
 
 
+def case_status(directory: Path) -> dict:
+    info = read(directory / 'case.json')
+    state = {'case': directory.name, 'class_id': info['class_id'], **state_of(directory)}
+    phase = state['phase']
+    steps = {'PREPARED': (['auditor1', 'factcheck'] if info.get('focused') else lanes_of(info), 'seal'),
+             'EXPANDED': (['auditor2'], 'seal'), 'SEALED': (['adjudicator'], 'check'),
+             'CHECKED': (['reviewer'], 'land')}
+    if phase not in steps:
+        return state
+    if (directory.parent / 'STOP').exists():
+        return {**state, 'run_stopped': True, 'next': 'Consult the recorded batch stop.'}
+    if state.get('reopened'):
+        return state  # The adjudicator's directory still contains the returned draft.
+    roles, command = steps[phase]
+    # A returned review retains the previous assignments in its audit history.
+    assigned = {role for role in roles if role in info.get('roles', {})
+                and info['roles'][role].get('at', '') >= state.get('at', '')}
+    if not assigned:
+        return state
+    unassigned = [role for role in roles if role not in assigned]
+    if unassigned:
+        state['next'] = 'Prompt ' + ', '.join(unassigned) + '.'
+    else:
+        files = {'factcheck': ('facts.json',), 'adjudicator': (*LANE_FILES, 'decision.json'),
+                 'reviewer': ('review.json',)}
+        pending = [role for role in roles
+                   if not all((directory / role / name).is_file() for name in files.get(role, LANE_FILES))]
+        state['next'] = ('Check the existing assignments for ' + ', '.join(pending) + '.'
+                         if pending else f'Run {command} to validate the submitted files.')
+    return state
+
+
 def status(run: str) -> list[dict]:
-    return [{'case': c.name, 'class_id': read(c / 'case.json')['class_id'], **state_of(c)} for c in cases(run)]
+    return [case_status(directory) for directory in cases(run)]
 
 
 def main() -> int:
