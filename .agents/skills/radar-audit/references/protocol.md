@@ -125,7 +125,9 @@ conclusions from unfinished investigation; record it in the owned sidecar.
    `radar_git.py parent-diff` compares a commit with each parent at named paths,
    `landing` names the first first-parent commit of each branch that carries a commit
    (by ancestry, or by content at `--path` for a squash or cherry-pick), and
-   `github pr` returns the PR, its member commits and its body.
+   `github pr` returns the PR, its member commits and its body. If the PR summary's
+   `merge_commit_sha` conflicts with Git history, check the `merged` event's
+   `commit_id` in the issue timeline against the merge parents and the PR head.
 
 4. **History: repair and release.** Identify the minimum repairing hunks/commit set and
    why it closes the defect. Follow the repair through actual caller wiring, sibling
