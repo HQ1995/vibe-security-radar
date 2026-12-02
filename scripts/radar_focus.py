@@ -144,7 +144,7 @@ def document_prompt(role, info, dimensions, direct):
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
                        f"advisory_disposition must equal the keyed alias's state. Record the issuer's duplicate rationale in withdrawal_review. Use verdict from {sorted(VERDICTS)}, disposition and alias states from {sorted(STATES)}, "
                        f"and marker states from {sorted(FIX_MARKER_STATES)}. "
-                       "For EVIDENCE_GAP include missing_dimensions listing the unresolved research dimensions "
+                       "For EVIDENCE_GAP include a top-level missing_dimensions list of unresolved research dimensions "
                        "(advisory, mechanism, bic, ai, fix, versions). Use null for missing edit IDs. "
                        f"In details, put established version fields directly under their record keys {RESEARCH_FIELDS['versions']}. "
                        f"Include minimum_fix_set, identity_class from {sorted(IDENTITY_CLASSES)} and disclosure_convention from "

@@ -186,7 +186,11 @@ dossier and its claim-to-source index.
   logic was written or generated with an AI tool (`LLM-assisted` under a human author
   is a marker, so a human-authored commit disclosing AI assistance for the introducing
   change is `AI_ROOT_CAUSE`, not `AI_CODE_FLAWED`). Author identity does not decide
-  the class; the marker on the causal object does.
+  the class; the marker on the causal object does. For a release bundling unrelated
+  changes, a trailer credits the release as a whole. Use a recovered authoring member
+  or a disclosure naming the causal change to attribute that change to AI. If only
+  the release boundary is established after the bounded source search, record the
+  attribution as `EVIDENCE_GAP`. A single coherent change can span many files.
 - `NOT_AI` — the causal object has a recovered named human/organization identity,
   no AI marker, and a contemporaneous disclosure-convention check. An absent marker
   alone, an unresolved identity, or a human carrier of unattributed member code is insufficient.

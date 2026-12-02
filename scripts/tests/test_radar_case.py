@@ -657,6 +657,8 @@ def test_document_assignment_and_prose_operating_stop(env, tmp_path):
     assert 'Set class_id to the exact ledger ID alias-a' in body
     assert 'the vulnerable behavior first enters the tree in an AI-attributed change' in body
     assert 'the human origin is `flaw_origin`' in body
+    assert 'a trailer credits the release as a whole' in body
+    assert 'top-level missing_dimensions' in body
     reply = tmp_path / 'reply.json'
     radar_case.write(reply, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message', 'content': [
         {'type': 'output_text', 'text': '# Handoff\n**Status: NOT DELIVERED. Operating stop: unavailable input.**'}]}]})
