@@ -56,7 +56,7 @@ How the causal fields read:
 - `advisory_disposition` is the state of the advisory the case is keyed to (the
   first `advisory_ids` entry). `advisory_aliases` includes that keyed advisory
   and every consulted CVE or GHSA established to concern this case, using entries
-  with `id` and `state`. Cite vendor and ecosystem bulletin IDs in the evidence.
+  with `id` and `state`. Name vendor and ecosystem bulletin IDs in the finding or source locator.
   Keep the keyed entry as `UNKNOWN` when no matching
   source establishes its lifecycle; this entry does not assert a successful
   consultation. A dead
