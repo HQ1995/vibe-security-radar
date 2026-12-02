@@ -195,9 +195,9 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
                 if case.state_of(directory)["phase"] in {"FOREIGN_HOLD", "PREPARING"}:
                     case.prepare_case(case.read(root / "run.json"), directory, cid, case.fetch_advisory if fetch else None,
                                       len(case.lanes_of(case.read(directory / "case.json"))), retry_hold=True)
-        elif phase == "PREPARED" and case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
+        elif phase == "PREPARED" and not case.same_sources(case.read(directory / "case.json"), row):
             case.prepare(run, directory / "manifest.txt", leader, meta["cutoff"], fetch=fetch)
-            if case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
+            if not case.same_sources(case.read(directory / "case.json"), row):
                 phase = "NEEDS_RECHECK"
         elif directory is None:
             with TemporaryDirectory(dir=out) as tmp:
@@ -214,6 +214,8 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
             action = "Reconcile the changed ledger revision with its source review."
             if case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
                 action = "Reconcile the changed advisory identity with the assigned review."
+            elif case.read(directory / "case.json").get("repo") != row.get("repo"):
+                action = "Reconcile the changed product repository with the assigned review."
         elif phase in {"REVIEW_ACCEPTED", "RESEARCH_BLOCKED"}:
             action = "Land the existing source-reviewed record and verify its ledger readback."
         pending = []

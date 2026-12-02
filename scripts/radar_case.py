@@ -238,6 +238,10 @@ def prepare(run: str, manifest: Path, leader: str, cutoff: str, fetch: bool = Tr
         return prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
 
 
+def same_sources(info, row):
+    return info['advisory_ids'] == row['advisory_ids'] and info.get('repo') == row.get('repo')
+
+
 def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft):
     focused = auditors is None
     auditors = 2 if auditors is None else auditors
@@ -274,11 +278,11 @@ def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
                     current = ledger(directory, 'get', class_id)
                     ids = current['row']['advisory_ids']
                     previous = info['advisory_ids']
-                    if ids == previous:
+                    if same_sources(info, current['row']):
                         continue
                     if ids[:len(previous)] != previous:
                         raise ValueError('reconcile changed advisory identity before dispatch')
-                    set_state(directory, 'PREPARING', next='Refresh the neutral packet for the confirmed aliases.')
+                    set_state(directory, 'PREPARING', next='Refresh the neutral packet for the current identifiers and repository.')
                     phase = 'PREPARING'
                 if phase == 'PREPARING':
                     results.append(prepare_case(meta, directory, class_id, fetch_advisory if fetch else None,
@@ -311,21 +315,22 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *,
     occupancy = claims.state(claims.load(claims.DEFAULT_CLAIMS))
     holders = [v for (name, _), v in occupancy.items() if name.casefold() in names and v['claimed']]
     own = [v for v in holders if v['class_id'] == class_id and v['owner'] == meta['leader'] and v.get('scope') == scope]
-    write(case / 'case.json', info)
     if len(holders) != len(own):
+        if not (case / 'inputs/SOURCES.json').exists():
+            write(case / 'case.json', info)
         return set_state(case, 'FOREIGN_HOLD', class_id=class_id, holders=holders,
                          next='Arrange a real handoff with the holder; lease expiry is not release.')
     set_state(case, 'PREPARING', class_id=class_id, next='Finish capturing neutral inputs.')
     info['claim'] = own[0] if own else claims.claim(claims.DEFAULT_CLAIMS, class_id, meta['leader'], scope=scope)
-    write(case / 'case.json', info)
-    (case / 'manifest.txt').write_text(class_id + '\n')
     index = case / 'inputs/SOURCES.json'
     if index.is_file():
         captured = list(dict.fromkeys(item['id'] for item in read(index)['sources'] if 'referenced_by' not in item))
-        if captured != row['advisory_ids']:
+        if captured != row['advisory_ids'] or read(case / 'case.json').get('repo') != row.get('repo'):
             if row['advisory_ids'][:len(captured)] != captured:
                 raise ValueError('neutral sources disagree with the canonical identity')
-            index.parent.rename(case / f'inputs-before-{digest(index)}')
+            index.parent.rename(case / f'inputs-before-{uuid.uuid4()}')
+    write(case / 'case.json', info)
+    (case / 'manifest.txt').write_text(class_id + '\n')
     if not (case / 'inputs').exists():
         with TemporaryDirectory(dir=case) as tmp:
             staged = Path(tmp) / 'inputs'

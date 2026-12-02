@@ -1066,6 +1066,40 @@ def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):
     assert radar_case.read(c / 'case.json')['advisory_ids'] == refreshed['advisory_ids']
 
 
+def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    ledger = tmp_path / 'snapshot'
+    def export():
+        ledger.write_text(''.join(json.dumps(item['row']) + '\n' for item in fake.rows.values()))
+    export()
+    out = tmp_path / 'pass'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    def next_case():
+        return radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    first = next_case()
+    c = radar_case.case_dir(first['run'], first['case'])
+    original = (c / 'inputs/README.md').read_bytes()
+    claim = radar_case.read(c / 'case.json')['claim']
+    row = fake.rows[first['class_id']]
+    row['revision'] += 1
+    row['row']['repo'] = 'openstack/keystone'
+    export()
+    assert next_case()['phase'] == 'PREPARED'
+    current = radar_case.read(c / 'case.json')
+    assert current['repo'] == row['row']['repo'] and current['base']['revision'] == row['revision']
+    assert current['claim']['claim_id'] == claim['claim_id']
+    assert next(c.glob('inputs-before-*/README.md')).read_bytes() == original
+    assert 'openstack/keystone' in (c / 'inputs/README.md').read_text()
+    radar_case.prompt(first['run'], c.name, 'factcheck', 'model-a')
+    assigned = radar_case.read(c / 'case.json')
+    row['row']['repo'] = 'other/project'
+    export()
+    pending = next_case()
+    assert pending['phase'] == 'NEEDS_RECHECK' and 'repository' in pending['next']
+    assert radar_case.read(c / 'case.json') == assigned
+
+
 def test_next_new_preserves_the_open_case_and_frozen_population(env, tmp_path):
     import radar_pass
     fake, _ = env
