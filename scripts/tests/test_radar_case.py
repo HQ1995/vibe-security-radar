@@ -1098,8 +1098,9 @@ def test_review_path_requires_the_sealed_bytes(env, tmp_path):
     radar_case.seal('focus', '001')
     review = {'decision': 'ACCEPT', 'basis': 'The issuer confirms the identity.',
               'reviewed_dimensions': list(RESEARCH_FIELDS)}
-    with pytest.raises(ValueError, match='pinned'):
+    with pytest.raises(ValueError, match='pinned') as error:
         radar_case.review_of(c, {**review, 'evidence': [{**pin, 'sha256': pin['sha256'][1:]}]})
+    assert pin['path'] in str(error.value)
     with pytest.raises(ValueError, match='intact sealed file'):
         radar_case.review_of(c, {**review, 'evidence': [str(tmp_path / 'unknown')]})
     source = Path(pin['path'])
@@ -1107,6 +1108,9 @@ def test_review_path_requires_the_sealed_bytes(env, tmp_path):
     source.write_text('changed after sealing')
     with pytest.raises(ValueError, match='intact sealed file'):
         radar_case.review_of(c, {**review, 'evidence': [pin['path']]})
+    with pytest.raises(ValueError, match='pinned'):
+        radar_case.review_of(c, {'decision': 'RETURN', 'basis': 'Check the source.', 'next_question': 'Which version?',
+                                 'evidence': [{'path': str(source), 'sha256': digest(source)}]})
 
 
 def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):

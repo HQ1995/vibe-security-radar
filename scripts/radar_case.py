@@ -875,7 +875,8 @@ def reopen(run: str, key: str) -> dict:
 
 
 def review_of(case: Path, review: dict | None = None) -> dict:
-    sealed = {p: sha for name, entry in read(case / 'SEAL.json').items() if name != 'at'
+    seal = read(case / 'SEAL.json')
+    sealed = {p: sha for name, entry in seal.items() if name != 'at'
               for p, sha in entry['files'].items()}
     if review is None:
         review = read(case / 'reviewer' / 'review.json')
@@ -888,17 +889,27 @@ def review_of(case: Path, review: dict | None = None) -> dict:
                 item = {'path': item, 'sha256': sealed[item]}
             pins.append(item)
         review = {**review, 'evidence': pins}
-    sealed.update({str(p): digest(p) for p in files_of(case / 'inputs')})
+    inputs = files_of(case / 'inputs')
+    if 'inputs' not in seal:  # Legacy full-report runs did not seal the input directory.
+        sealed.update({str(p): digest(p) for p in inputs})
     reviewer_receipts = {str(p): digest(p) for p in files_of(case / 'reviewer' / 'evidence')}
     sealed.update(reviewer_receipts)
     evidence = review.get('evidence')
     if (review.get('decision') not in {'ACCEPT', 'RETURN'}
             or not isinstance(review.get('basis'), str) or not review['basis'].strip()
-            or not isinstance(evidence, list) or not evidence
-            or any(not isinstance(item, dict) or not isinstance(item.get('path'), str)
-                   or item['path'] not in sealed or sealed[item['path']] != item.get('sha256')
-                   for item in evidence)):
+            or not isinstance(evidence, list) or not evidence):
         raise ValueError('review.json needs decision ACCEPT or RETURN, a basis and evidence pinned to sealed files')
+    mismatches = []
+    for item in evidence:
+        if not isinstance(item, dict) or not isinstance(item.get('path'), str):
+            raise ValueError('reviewer evidence needs a path and SHA-256')
+        path = Path(item['path'])
+        expected = sealed.get(item['path'])
+        if (not expected or expected != item.get('sha256') or path.resolve() != path
+                or not path.is_file() or digest(path) != expected):
+            mismatches.append(item['path'])
+    if mismatches:
+        raise ValueError('reviewer evidence must be pinned to sealed files or reviewer receipts. Check ' + ', '.join(mismatches))
     if review['decision'] == 'ACCEPT' and direct_review(case):
         if set(review.get('reviewed_dimensions', [])) != set(RESEARCH_FIELDS):
             raise ValueError('direct reviewer must independently check and name all research dimensions')
