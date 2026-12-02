@@ -55,8 +55,9 @@ How the causal fields read:
   cannot use this exception or `NO_FIX_OBJECT`.
 - `advisory_disposition` is the state of the advisory the case is keyed to (the
   first `advisory_ids` entry). `advisory_aliases` includes that keyed advisory
-  and every consulted advisory established to concern this case, using entries
-  with `id` and `state`. Keep the keyed entry as `UNKNOWN` when no matching
+  and every consulted CVE or GHSA established to concern this case, using entries
+  with `id` and `state`. Cite vendor and ecosystem bulletin IDs in the evidence.
+  Keep the keyed entry as `UNKNOWN` when no matching
   source establishes its lifecycle; this entry does not assert a successful
   consultation. A dead
   alias next to a live keyed advisory stays visible with its own state. Preserve
