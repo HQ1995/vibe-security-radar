@@ -136,7 +136,9 @@ def document_prompt(role, info, dimensions, direct):
             "An AI co-author disclosure on the established causal change is admissible at that change's scope. "
             "Compare the authoring member to its parent and distinguish it from a squash or mainline landing. "
             "If a decisive fact is absent, name the missing fact. For an actual refusal or operating stop "
-            'return {"stop":"reason"}. Cite the supplied paths and exact SHA-256 values.\n')
+            'return {"stop":"reason"}.\n')
+    if role != 'reviewer':
+        head += "Cite the supplied paths and exact SHA-256 values.\n"
     if role == 'factcheck':
         return head + ("Read the original documents independently. In basis name the strongest counterevidence or the missing primary source that could overturn the case. Return these facts without any earlier conclusion: " + ', '.join(KEYS)
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
@@ -153,7 +155,7 @@ def document_prompt(role, info, dimensions, direct):
         target = 'primary report and frozen blind facts' if direct else 'adjudication, independent reports and blind facts'
         return head + (f"Review the {target} against the primary evidence. Return decision (ACCEPT or RETURN), "
                        "basis, evidence, reviewed_dimensions, follow_ups (a list of plain sentence strings) and next_question. "
-                       "For a sealed source, evidence may cite its exact absolute path as a string. "
+                       "Cite sealed sources by exact absolute path as strings. "
                        "For your own new evidence, include the path and exact SHA-256. "
                        "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")

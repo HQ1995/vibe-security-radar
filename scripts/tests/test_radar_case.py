@@ -936,7 +936,8 @@ def test_document_delivery_separates_progress_and_preserves_stops():
 def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
     c, pin = focused_pair(tmp_path)
     radar_case.seal('focus', '001')
-    radar_case.prompt('focus', '001', 'reviewer', 'model-a', host='magpie-documents')
+    assignment = radar_case.prompt('focus', '001', 'reviewer', 'model-a', host='magpie-documents')
+    assert 'Cite sealed sources by exact absolute path' in assignment
     key = digest(c / 'assignments/reviewer.md')
     review = {'decision': 'ACCEPT', 'basis': 'The issuer confirms both identities.', 'evidence': [pin],
               'reviewed_dimensions': list(RESEARCH_FIELDS), 'follow_ups': []}
