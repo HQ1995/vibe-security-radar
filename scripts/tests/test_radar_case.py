@@ -1013,3 +1013,4 @@ def test_next_picks_up_new_aliases_and_keeps_assigned_packets(env, tmp_path):
     export()
     assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['phase'] == 'NEEDS_RECHECK'
     assert (directory / 'case.json').read_bytes() == frozen
+    assert radar_pass.progress(out, ledger)['by_state'] == {'NEEDS_RECHECK': 1}

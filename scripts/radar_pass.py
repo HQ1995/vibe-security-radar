@@ -142,6 +142,9 @@ def pass_cases(out, ledger):
                         phase = "NEEDS_RECHECK"
                 elif phase in ("VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "REVIEW_ACCEPTED", "UNSTARTED"):
                     raise ValueError(f"{run}: unknown workflow phase {phase}")
+                elif (phase != "STOPPED" and info.get("roles") and cid in current
+                      and info["advisory_ids"] != current[cid]["advisory_ids"]):
+                    phase = "NEEDS_RECHECK"
                 states[cid] = phase
                 prepared[cid] = directory
         for cid, phase in states.items():
@@ -195,8 +198,7 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
         elif phase == "PREPARED" and case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
             case.prepare(run, directory / "manifest.txt", leader, meta["cutoff"], fetch=fetch)
             if case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
-                return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
-                        "phase": "NEEDS_RECHECK", "next": "Reconcile the changed advisory identity with the assigned review."}
+                phase = "NEEDS_RECHECK"
         elif directory is None:
             with TemporaryDirectory(dir=out) as tmp:
                 manifest = Path(tmp) / "one.txt"
@@ -210,6 +212,8 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
         action = state.get("next") or "Start the primary and the independent blind fact check."
         if phase == "NEEDS_RECHECK":
             action = "Reconcile the changed ledger revision with its source review."
+            if case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
+                action = "Reconcile the changed advisory identity with the assigned review."
         elif phase in {"REVIEW_ACCEPTED", "RESEARCH_BLOCKED"}:
             action = "Land the existing source-reviewed record and verify its ledger readback."
         pending = []
