@@ -364,7 +364,13 @@ def boundaries(rows, key):
 def cmd_releases(args):
     sha = commit_sha(args.repo, args.commit) if args.commit else None
     pattern = re.compile(args.pattern) if args.pattern else None
-    listing = git(args.repo, "for-each-ref", "--sort=version:refname",
+    # Git's default version sort places a final tag before a suffix such as rc0.
+    sort_config = []
+    for stage in ("dev", "snapshot", "nightly", "canary", "alpha", "a", "beta", "b", "preview", "pre", "rc"):
+        for separator in ("", "-", "."):
+            for spelling in (stage, stage.upper()):
+                sort_config.extend(("-c", "versionsort.suffix=" + separator + spelling))
+    listing = git(args.repo, *sort_config, "for-each-ref", "--sort=version:refname",
                   "--format=%(refname:short)%09%(creatordate:iso-strict)", "refs/tags").splitlines()
     tags = [line.split("\t") for line in listing if line]
     peeled = resolve(args.repo, [f"refs/tags/{t}^{{commit}}" for t, _ in tags])

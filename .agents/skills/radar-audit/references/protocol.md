@@ -148,7 +148,9 @@ conclusions from unfinished investigation; record it in the owned sidecar.
    ancestry and by content (`--path` with `--pattern` for a backport; it warns when the
    pattern already matches the commit's parent, and lists unreadable versions as
    unknown); `artifact`
-   checks a published package's files against its registry digest. If a file disappears,
+   checks a published package's files against its registry digest. When the first fixed
+   tag is a prerelease, report its publication and the first fixed stable release separately.
+   If a file disappears,
    look for the implementation under other paths in that tag or package before recording removal.
 
 5. **AI role.** Tie AI evidence to causal changes across the history, within its

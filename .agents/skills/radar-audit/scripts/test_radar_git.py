@@ -140,6 +140,20 @@ def test_releases_report_boundaries_per_line_by_ancestry_and_content(tmp_path):
     assert loose["parent_matches"] is True and "isolate" in loose["warning"]
 
 
+def test_prereleases_precede_the_final_tag_in_both_boundaries(tmp_path):
+    repo = init(tmp_path)
+    commit(repo, {"f.py": "old\n"})
+    g(repo, "tag", "v3.13.0-beta.1")
+    fix = commit(repo, {"f.py": "guard\n"}, "fix")
+    for name in ("v3.13.0rc10", "v3.13.0", "v3.13.0rc2"):
+        g(repo, "tag", name)
+    result = run(tmp_path, "releases", "--repo", str(repo), "--commit", fix, "--path", "f.py")["result"]
+    for method in ("by_ancestry", "by_content"):
+        line = result[method]["3.13"]
+        assert (line["last_without"], line["first_with"], line["latest"]) == (
+            "v3.13.0-beta.1", "v3.13.0rc2", "v3.13.0")
+
+
 def test_carriers_keep_every_commit_of_a_shared_tree_moves_and_unreachable_objects(tmp_path):
     repo = init(tmp_path)
     commit(repo, {"readme": "0\n"})
