@@ -655,6 +655,8 @@ def test_document_assignment_and_prose_operating_stop(env, tmp_path):
     body = radar_case.prompt('focus', '001', 'factcheck', 'model-a', host='magpie-documents')
     assert 'leader owns all retrieval, file writes' in body and 'radar_git.py' not in body
     assert 'Set class_id to the exact ledger ID alias-a' in body
+    assert 'the vulnerable behavior first enters the tree in an AI-attributed change' in body
+    assert 'the human origin is `flaw_origin`' in body
     reply = tmp_path / 'reply.json'
     radar_case.write(reply, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message', 'content': [
         {'type': 'output_text', 'text': '# Handoff\n**Status: NOT DELIVERED. Operating stop: unavailable input.**'}]}]})

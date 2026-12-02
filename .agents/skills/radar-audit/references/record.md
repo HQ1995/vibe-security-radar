@@ -174,7 +174,7 @@ involvement in repair. Put a `source_locator` on each research dimension (JSON
 field, quoted passage, section or commit and hunk). These become the portable case
 dossier and its claim-to-source index.
 
-Verdict rule, by the change that carries the defect:
+## Verdict rules
 
 - `AI_ROOT_CAUSE` — the vulnerable behavior first enters the tree in an AI-attributed change.
 - `AI_CODE_FLAWED` — the origin is human (or non-AI) and the AI-attributed change is itself

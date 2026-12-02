@@ -390,6 +390,9 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
                 "or develop payloads. Record missing evidence and stop on a refusal.\n\n" + text)
     if method and host == 'magpie-documents':
         text = radar_focus.document_prompt(role, info, RESEARCH_FIELDS, route.get('path') == 'direct')
+        record_rules = (SKILLS / 'radar-audit/references/record.md').read_text()
+        verdict_rules = record_rules.split('\n## Verdict rules\n', 1)[1].split('\n## ', 1)[0]
+        text += '\n\n## Verdict rules\n' + verdict_rules.strip() + '\n'
         if role == 'adjudicator':
             sealed = read(case / 'SEAL.json')
             errors = {lane: sealed[lane]['record_gate'] for lane in lanes if sealed[lane]['record_gate']}
