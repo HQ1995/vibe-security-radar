@@ -2,6 +2,7 @@
 import argparse
 import fcntl
 from collections import Counter
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -169,39 +170,59 @@ def progress(out, ledger):
 
 def source_hints(inputs, row):
     recorded = (row.get('repo') or '').casefold().rstrip('/').removeprefix('https://').removeprefix('github.com/').removesuffix('.git')
-    receipts = {item.get('file'): item for item in case.read(inputs / 'SOURCES.json')['sources'] if item.get('retained')}
-    def intact(name):
+    index = case.read(inputs / 'SOURCES.json')
+    receipts = {item.get('file'): item for item in index['sources'] if item.get('retained')}
+    later = {}
+    def document(name, ident):
         path = inputs / name
-        return name in receipts and path.is_file() and not path.is_symlink() and case.digest(path) == receipts[name].get('sha256')
+        if name not in receipts or not path.is_file() or path.is_symlink() or case.digest(path) != receipts[name].get('sha256'):
+            return {}
+        try:
+            doc = case.read(path)
+        except (ValueError, UnicodeError):
+            return {}
+        issuer = name.endswith('-CNA.json')
+        meta = doc.get('cveMetadata') if issuer else doc
+        if not isinstance(meta, dict) or str(meta.get('cveId' if issuer else 'ghsa_id')).upper() != ident.upper():
+            return {}
+        updated = meta.get('dateUpdated' if issuer else 'updated_at')
+        if isinstance(updated, str) and isinstance(index.get('cutoff'), str):
+            try:
+                revision, cutoff = (datetime.fromisoformat(t.replace('Z', '+00:00')) for t in (updated, index['cutoff']))
+                if revision.tzinfo and cutoff.tzinfo and revision > cutoff:
+                    later[name] = updated
+            except ValueError:
+                pass
+        return doc
 
     repositories, linked = {}, {}
     known = {ident.upper() for ident in row['advisory_ids']}
+    for name, receipt in receipts.items():
+        match = re.fullmatch(r'ref-\d+-(GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4})-repository\.json', name or '', re.I | re.ASCII)
+        if match and match[1].upper() == str(receipt.get('id')).upper():
+            document(name, match[1])
     for number, ident in enumerate(row['advisory_ids']):
         if re.fullmatch(r'CVE-\d{4}-\d{4,}', ident, re.I | re.ASCII):
             name = f'{number:02d}-{ident}-CNA.json'
-            if intact(name):
+            if document(name, ident):
                 for repo, ghsa in case.cna_repository_advisories(inputs / name, ident):
                     if ghsa.upper() not in known:
                         url = f'https://github.com/{repo}/security/advisories/{ghsa}'
                         linked.setdefault(ident, set()).add(url)
             continue
-        if (not re.fullmatch(r'GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4}', ident, re.I | re.ASCII)
-                or (recorded and not re.fullmatch(r'[a-z0-9-]+/[\w.-]+', recorded, re.ASCII))):
+        if not re.fullmatch(r'GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4}', ident, re.I | re.ASCII):
             continue
-        path = inputs / f'{number:02d}-{ident}.json'
-        if not intact(path.name):
-            continue
-        try:
-            doc = case.read(path)
-        except (ValueError, UnicodeError):
+        doc = document(f'{number:02d}-{ident}.json', ident)
+        document(f'{number:02d}-{ident}-repository.json', ident)
+        if recorded and not re.fullmatch(r'[a-z0-9-]+/[\w.-]+', recorded, re.ASCII):
             continue
         url = doc.get('source_code_location')
         match = re.fullmatch(r'https://github\.com/([a-z0-9-]+/[\w.-]+)/?', url, re.I | re.ASCII) if isinstance(url, str) else None
-        if (match and match[1].split('/')[1] not in {'.', '..'} and match[1].casefold().removesuffix('.git') != recorded
-                and str(doc.get('ghsa_id')).upper() == ident.upper()):
+        if match and match[1].split('/')[1] not in {'.', '..'} and match[1].casefold().removesuffix('.git') != recorded:
             repositories[ident] = url
     return {**({'ledger_repo': row.get('repo'), 'ghsa_source_code_locations': repositories} if repositories else {}),
-            **({'issuer_linked_advisories': {k: sorted(urls) for k, urls in linked.items()}} if linked else {})}
+            **({'issuer_linked_advisories': {k: sorted(urls) for k, urls in linked.items()}} if linked else {}),
+            **({'revisions_after_cutoff': later} if later else {})}
 
 
 def next_case(out, ledger, leader, fetch=True, *, new_only=False):
@@ -267,6 +288,8 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
         hints = source_hints(directory / "inputs", row) if state["phase"] == "PREPARED" else {}
         if hints.get("issuer_linked_advisories") and phase != "NEEDS_RECHECK":
             action = "Check whether each issuer link identifies this vulnerability, a replacement, or a related issue. " + action
+        if hints.get("revisions_after_cutoff") and phase != "NEEDS_RECHECK":
+            action = "Check a dated source for decisive fields in the advisory revisions after the cutoff. " + action
         return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
                 **hints,
                 "phase": phase if phase == "NEEDS_RECHECK" else state["phase"],

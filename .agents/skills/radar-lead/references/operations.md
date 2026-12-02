@@ -55,6 +55,8 @@ After a confirmed alias or the product repository changes in the ledger, `next` 
 `prepare` refreshes an unassigned case. It keeps the claim and prior packet for comparison.
 When a retained GHSA names a different GitHub source repository, `next` shows both values.
 Confirm the product against its maintainer or package registry before correcting the ledger.
+`next` also lists issuer and GitHub records edited after the case cutoff. Check the
+dated archive when an edited record supplies a decisive lifecycle or version claim.
 Send the assignment, field definitions and primary evidence in a fresh request.
 Include the GHSA claim, identifiers, references and review type, and the CNA reason
 and `replacedBy` field. Follow replacement records and cited upstream statements

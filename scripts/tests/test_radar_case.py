@@ -1179,6 +1179,46 @@ def test_next_shows_issuer_links_outside_the_current_identity(env, tmp_path):
     assert 'issuer_linked_advisories' not in opening()
 
 
+def test_next_flags_only_intact_issuer_revisions_later_than_the_cutoff(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    row = fake.rows['alias-a']['row']
+    cve, ghsa, linked = 'CVE-2026-10000', IDS['alias-a'], 'GHSA-3456-7890-abcd'
+    row.update(advisory_ids=[cve, ghsa], repo='git.kernel.org/example')
+    ledger = tmp_path / 'snapshot'
+    ledger.write_text(json.dumps(row) + '\n')
+    out = tmp_path / 'pass'
+    cutoff = '2026-11-29T00:00:00Z'
+    radar_pass.freeze(out, ledger, cutoff, 1)
+    def opening():
+        return radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    first = opening()
+    inputs = radar_case.case_dir(first['run'], first['case']) / 'inputs'
+    index = radar_case.read(inputs / 'SOURCES.json')
+    after = '2026-11-28T20:00:01-04:00'
+    cna = f'00-{cve}-CNA.json'
+    global_ghsa = f'01-{ghsa}.json'
+    referenced = f'ref-00-{linked}-repository.json'
+    for name, ident, doc in [
+        (cna, cve, {'cveMetadata': {'cveId': cve, 'dateUpdated': after}}),
+        (global_ghsa, ghsa, {'ghsa_id': ghsa, 'updated_at': after}),
+        (referenced, linked, {'ghsa_id': linked, 'updated_at': after}),
+        (f'01-{ghsa}-repository.json', ghsa, {'ghsa_id': ghsa, 'updated_at': cutoff}),
+    ]:
+        radar_case.write(inputs / name, doc)
+        index['sources'].append({'id': ident, 'file': name, 'retained': True, 'sha256': digest(inputs / name)})
+    radar_case.write(inputs / 'SOURCES.json', index)
+    result = opening()
+    assert result['revisions_after_cutoff'] == dict.fromkeys([cna, global_ghsa, referenced], after)
+    assert 'dated source' in result['next'] and result['phase'] == 'PREPARED'
+    (inputs / cna).write_text('{}')
+    for ident, date in [(linked, after), (ghsa, '2026-11-28T20:00:00-04:00'), (ghsa, 'unknown')]:
+        radar_case.write(inputs / global_ghsa, {'ghsa_id': ident, 'updated_at': date})
+        next(i for i in index['sources'] if i.get('file') == global_ghsa)['sha256'] = digest(inputs / global_ghsa)
+        radar_case.write(inputs / 'SOURCES.json', index)
+        assert opening()['revisions_after_cutoff'] == {referenced: after}
+
+
 def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
     import radar_pass
     fake, _ = env
