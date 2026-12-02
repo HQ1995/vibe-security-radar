@@ -195,6 +195,8 @@ dossier and its claim-to-source index.
 - `NOT_AI` — the causal object has a recovered named human/organization identity,
   no AI marker, and a contemporaneous disclosure-convention check. An absent marker
   alone, an unresolved identity, or a human carrier of unattributed member code is insufficient.
+- For backports, attribute patch authorship, selection for a release branch, and any AI-written
+  explanation to their dated sources. State the supported roles in `case_summary`.
 - `FALSE_POSITIVE` — affirmative evidence refutes the shared vulnerability claim (`false_positive_ground`).
 - `EVIDENCE_GAP` is the audit verdict for a missing decisive fact or upstream answer. When
   the adjudicator's decision is `BLOCKED` and the leader accepts the blocker as researched,
