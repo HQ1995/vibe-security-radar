@@ -192,6 +192,11 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
                 if case.state_of(directory)["phase"] in {"FOREIGN_HOLD", "PREPARING"}:
                     case.prepare_case(case.read(root / "run.json"), directory, cid, case.fetch_advisory if fetch else None,
                                       len(case.lanes_of(case.read(directory / "case.json"))), retry_hold=True)
+        elif phase == "PREPARED" and case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
+            case.prepare(run, directory / "manifest.txt", leader, meta["cutoff"], fetch=fetch)
+            if case.read(directory / "case.json")["advisory_ids"] != row["advisory_ids"]:
+                return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
+                        "phase": "NEEDS_RECHECK", "next": "Reconcile the changed advisory identity with the assigned review."}
         elif directory is None:
             with TemporaryDirectory(dir=out) as tmp:
                 manifest = Path(tmp) / "one.txt"

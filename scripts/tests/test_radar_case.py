@@ -987,3 +987,29 @@ def test_next_new_preserves_the_open_case_and_frozen_population(env, tmp_path):
     assert done['next'] == 'No available unstarted case for this leader.'
     assert done['by_state'] == {'PREPARED': 2} and done['reviewed_and_landed'] == 0
     assert fake.calls.count('get') == 2
+
+
+def test_next_picks_up_new_aliases_and_keeps_assigned_packets(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    ledger = tmp_path / 'snapshot'
+    current = fake.rows['alias-a']
+    def export():
+        ledger.write_text(json.dumps(current['row']) + '\n')
+    export()
+    out = tmp_path / 'pass'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    selected = radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    directory = radar_case.case_dir(selected['run'], selected['case'])
+    current['row']['advisory_ids'].append('CVE-2025-12345')
+    current['revision'] += 1
+    export()
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['phase'] == 'PREPARED'
+    assert radar_case.read(directory / 'case.json')['advisory_ids'] == current['row']['advisory_ids']
+    radar_case.prompt(selected['run'], selected['case'], 'factcheck', 'model-a')
+    frozen = (directory / 'case.json').read_bytes()
+    current['row']['advisory_ids'].append('CVE-2025-23456')
+    current['revision'] += 1
+    export()
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['phase'] == 'NEEDS_RECHECK'
+    assert (directory / 'case.json').read_bytes() == frozen
