@@ -702,6 +702,22 @@ def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
     assert len(fake.assessments) == 5
 
 
+def test_blind_document_keeps_legacy_summary_in_the_basis(env, tmp_path):
+    c, _ = focused_pair(tmp_path)
+    assignment = radar_case.prompt('focus', '001', 'factcheck', 'model-a', host='magpie-documents')
+    assert 'case_summary' not in assignment
+    facts = radar_case.read(c / 'factcheck/facts.json')
+    summary = 'The source separately credits the repair.'
+    facts['details'] = {'case_summary': summary, 'minimum_fix_set': []}
+    reply = tmp_path / 'reply.json'
+    radar_case.write(reply, {'model': 'model-a', 'status': 'completed', 'output': [
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(facts)}]}]})
+    result = radar_case.receive_document(c, 'factcheck', reply, digest(c / 'assignments/factcheck.md'))
+    assert (c / 'scratch/factcheck' / result['received']).read_bytes() == reply.read_bytes()
+    assert radar_case.read(c / 'factcheck/facts.json') == {
+        **facts, 'details': {'minimum_fix_set': []}, 'basis': facts['basis'] + '\n\n' + summary}
+
+
 def test_document_assignment_and_prose_operating_stop(env, tmp_path):
     c, _ = focused_pair(tmp_path)
     body = radar_case.prompt('focus', '001', 'factcheck', 'model-a', host='magpie-documents')

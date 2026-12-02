@@ -491,6 +491,13 @@ def receive_document(case, role, reply_path, assignment_hash):
         raise ValueError('response model differs from its assignment')
     answer = locate_document_pins(answer, directory)
     if role == 'factcheck':
+        # Older documentary prompts also requested a narrative case_summary.
+        details = answer.get('details')
+        if (isinstance(details, dict) and isinstance(details.get('case_summary'), str)
+                and isinstance(answer.get('basis'), str) and answer['basis'].strip()):
+            summary = details.pop('case_summary')
+            if summary.strip() and summary != answer['basis']:
+                answer['basis'] += '\n\n' + summary
         radar_focus.validate_facts(case, info, answer)
         write(directory / 'facts.json', answer)
     elif role == 'reviewer':

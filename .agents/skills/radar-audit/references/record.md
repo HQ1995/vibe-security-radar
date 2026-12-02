@@ -171,7 +171,8 @@ How the causal fields read:
 
 For new cases write `case_summary` as a sentence stating the underlying claim,
 what the evidence supports about introduction or exposure, and any separate AI
-involvement in repair. Put a `source_locator` on each research dimension (JSON
+involvement in repair. For a backport, name each supported role in that summary.
+Put a `source_locator` on each research dimension (JSON
 field, quoted passage, section or commit and hunk). These become the portable case
 dossier and its claim-to-source index.
 
@@ -196,7 +197,7 @@ dossier and its claim-to-source index.
   no AI marker, and a contemporaneous disclosure-convention check. An absent marker
   alone, an unresolved identity, or a human carrier of unattributed member code is insufficient.
 - For backports, attribute patch authorship, selection for a release branch, and any AI-written
-  explanation to their dated sources. State the supported roles in `case_summary`.
+  explanation to their dated sources.
 - `FALSE_POSITIVE` — affirmative evidence refutes the shared vulnerability claim (`false_positive_ground`).
 - `EVIDENCE_GAP` is the audit verdict for a missing decisive fact or upstream answer. When
   the adjudicator's decision is `BLOCKED` and the leader accepts the blocker as researched,
