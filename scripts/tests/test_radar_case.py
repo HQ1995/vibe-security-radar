@@ -783,6 +783,15 @@ def test_next_prefers_priority_and_resumes_without_a_second_claim(env, tmp_path)
     first = radar_pass.next_case(out, ledger, 'leader', fetch=False)
     assert first['class_id'] == 'alias-b'
     assert radar_pass.next_case(out, ledger, 'leader', fetch=False) == first
+    directory = radar_case.case_dir(first['run'], first['case'])
+    radar_case.set_state(directory, 'HOLD', stage='evidence', problems=['ai', 'bic'])
+    research = {key: {'next_permitted_route': key, 'routes': [
+        {'id': key, 'source': 'Publisher records', 'question': question}]}
+        for key, question in [('ai', 'Who authored it?'), ('bic', 'Which change introduced it?')]}
+    radar_case.write(directory / 'auditor1/research.json', {'research': research})
+    held = radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    assert held['open_question'] == 'Which change introduced it?'
+    assert [source['dimension'] for source in held['next_sources']] == ['bic', 'ai']
     assert fake.calls.count('get') == 1
     (radar_case.run_dir(first['run']) / 'STOP').write_text('Operating stop')
     other = radar_pass.next_case(out, ledger, 'leader', fetch=False)

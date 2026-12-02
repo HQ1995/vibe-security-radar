@@ -219,7 +219,7 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
         pending = []
         if state.get("stage") == "evidence":
             work = case.read(directory / "auditor1/research.json")["research"]
-            for dimension in state.get("problems", []):
+            for dimension in sorted(state.get("problems", []), key=case.WORK_DIMENSIONS.index):
                 finding = work[dimension]
                 for route in finding["routes"]:
                     if route["id"] == finding["next_permitted_route"]:
