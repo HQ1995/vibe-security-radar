@@ -4,6 +4,7 @@ import fcntl
 from collections import Counter
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 import radar_case as case
@@ -143,7 +144,7 @@ def pass_cases(out, ledger):
                 elif phase in ("VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "REVIEW_ACCEPTED", "UNSTARTED"):
                     raise ValueError(f"{run}: unknown workflow phase {phase}")
                 elif (phase != "STOPPED" and info.get("roles") and cid in current
-                      and info["advisory_ids"] != current[cid]["advisory_ids"]):
+                      and not case.same_sources(info, current[cid])):
                     phase = "NEEDS_RECHECK"
                 states[cid] = phase
                 prepared[cid] = directory
@@ -164,6 +165,30 @@ def progress(out, ledger):
             "attribution_classified": sum(verdicts[s] for s in ("AI_ROOT_CAUSE", "AI_CODE_FLAWED", "NOT_AI")),
             "claim_refuted": verdicts["FALSE_POSITIVE"], "attribution_unresolved": verdicts["BLOCKED"],
             "by_state": dict(counts)}
+
+
+def repository_discrepancies(inputs, row):
+    recorded = (row.get('repo') or '').casefold().rstrip('/').removeprefix('https://').removeprefix('github.com/').removesuffix('.git')
+    if recorded and not re.fullmatch(r'[a-z0-9-]+/[\w.-]+', recorded, re.ASCII):
+        return {}
+    receipts = {item.get('file'): item for item in case.read(inputs / 'SOURCES.json')['sources'] if item.get('retained')}
+    hints = {}
+    for number, ident in enumerate(row['advisory_ids']):
+        if not re.fullmatch(r'GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4}', ident, re.I | re.ASCII):
+            continue
+        path = inputs / f'{number:02d}-{ident}.json'
+        if path.name not in receipts or not path.is_file() or case.digest(path) != receipts[path.name].get('sha256'):
+            continue
+        try:
+            doc = case.read(path)
+        except (ValueError, UnicodeError):
+            continue
+        url = doc.get('source_code_location')
+        match = re.fullmatch(r'https://github\.com/([a-z0-9-]+/[\w.-]+)/?', url, re.I | re.ASCII) if isinstance(url, str) else None
+        if (match and match[1].split('/')[1] not in {'.', '..'} and match[1].casefold().removesuffix('.git') != recorded
+                and str(doc.get('ghsa_id')).upper() == ident.upper()):
+            hints[ident] = url
+    return hints
 
 
 def next_case(out, ledger, leader, fetch=True, *, new_only=False):
@@ -226,7 +251,9 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
                 for route in finding["routes"]:
                     if route["id"] == finding["next_permitted_route"]:
                         pending.append({"dimension": dimension, "question": route["question"], "source": route["source"]})
+        hints = repository_discrepancies(directory / "inputs", row) if state["phase"] == "PREPARED" else {}
         return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
+                **({"ledger_repo": row.get("repo"), "ghsa_source_code_locations": hints} if hints else {}),
                 "phase": phase if phase == "NEEDS_RECHECK" else state["phase"],
                 "next": action,
                 "last_accepted_conclusion": case.radar_dossier.conclusion(record),

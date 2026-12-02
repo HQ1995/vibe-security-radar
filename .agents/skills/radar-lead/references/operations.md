@@ -51,6 +51,8 @@ marks these with `referenced_by`. Compare the issuer's link, reported change, re
 reporter with the maintainer's record before adding a confirmed alias to the ledger.
 After a confirmed alias or the product repository changes in the ledger, `next` or another
 `prepare` refreshes an unassigned case. It keeps the claim and prior packet for comparison.
+When a retained GHSA names a different GitHub source repository, `next` shows both values.
+Confirm the product against its maintainer or package registry before correcting the ledger.
 Send the assignment, field definitions and primary evidence in a fresh request.
 Include the GHSA claim, identifiers, references and review type, and the CNA reason
 and `replacedBy` field. Follow replacement records and cited upstream statements

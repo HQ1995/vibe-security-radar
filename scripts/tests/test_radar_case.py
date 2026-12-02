@@ -1079,6 +1079,21 @@ def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
         return radar_pass.next_case(out, ledger, 'leader', fetch=False)
     first = next_case()
     c = radar_case.case_dir(first['run'], first['case'])
+    ident = first['advisory_ids'][0]
+    ghsa = c / 'inputs' / f'00-{ident}.json'
+    index = c / 'inputs/SOURCES.json'
+    packet = radar_case.read(index)
+    for reported, url, valid in [
+        (ident, 'https://github.com.example.org/openstack/keystone', False),
+        ('GHSA-abcd-1234-5678', 'https://github.com/openstack/keystone', False),
+        (ident, 'https://github.com/openstack/keystone', True),
+    ]:
+        radar_case.write(ghsa, {'ghsa_id': reported, 'source_code_location': url})
+        packet['sources'][0].update(file=ghsa.name, retained=True, sha256=digest(ghsa))
+        radar_case.write(index, packet)
+        assert next_case().get('ghsa_source_code_locations', {}) == ({ident: url} if valid else {})
+    ghsa.write_bytes(ghsa.read_bytes() + b'\n')
+    assert 'ghsa_source_code_locations' not in next_case()
     original = (c / 'inputs/README.md').read_bytes()
     claim = radar_case.read(c / 'case.json')['claim']
     row = fake.rows[first['class_id']]
@@ -1097,6 +1112,8 @@ def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
     export()
     pending = next_case()
     assert pending['phase'] == 'NEEDS_RECHECK' and 'repository' in pending['next']
+    radar_case.set_state(c, 'EXPANDED', next='Assign the second auditor.')
+    assert next_case()['phase'] == 'NEEDS_RECHECK'
     assert radar_case.read(c / 'case.json') == assigned
 
 
