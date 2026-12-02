@@ -167,17 +167,29 @@ def progress(out, ledger):
             "by_state": dict(counts)}
 
 
-def repository_discrepancies(inputs, row):
+def source_hints(inputs, row):
     recorded = (row.get('repo') or '').casefold().rstrip('/').removeprefix('https://').removeprefix('github.com/').removesuffix('.git')
-    if recorded and not re.fullmatch(r'[a-z0-9-]+/[\w.-]+', recorded, re.ASCII):
-        return {}
     receipts = {item.get('file'): item for item in case.read(inputs / 'SOURCES.json')['sources'] if item.get('retained')}
-    hints = {}
+    def intact(name):
+        path = inputs / name
+        return name in receipts and path.is_file() and not path.is_symlink() and case.digest(path) == receipts[name].get('sha256')
+
+    repositories, linked = {}, {}
+    known = {ident.upper() for ident in row['advisory_ids']}
     for number, ident in enumerate(row['advisory_ids']):
-        if not re.fullmatch(r'GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4}', ident, re.I | re.ASCII):
+        if re.fullmatch(r'CVE-\d{4}-\d{4,}', ident, re.I | re.ASCII):
+            name = f'{number:02d}-{ident}-CNA.json'
+            if intact(name):
+                for repo, ghsa in case.cna_repository_advisories(inputs / name, ident):
+                    if ghsa.upper() not in known:
+                        url = f'https://github.com/{repo}/security/advisories/{ghsa}'
+                        linked.setdefault(ident, set()).add(url)
+            continue
+        if (not re.fullmatch(r'GHSA-(?:[a-z0-9]{4}-){2}[a-z0-9]{4}', ident, re.I | re.ASCII)
+                or (recorded and not re.fullmatch(r'[a-z0-9-]+/[\w.-]+', recorded, re.ASCII))):
             continue
         path = inputs / f'{number:02d}-{ident}.json'
-        if path.name not in receipts or not path.is_file() or case.digest(path) != receipts[path.name].get('sha256'):
+        if not intact(path.name):
             continue
         try:
             doc = case.read(path)
@@ -187,8 +199,9 @@ def repository_discrepancies(inputs, row):
         match = re.fullmatch(r'https://github\.com/([a-z0-9-]+/[\w.-]+)/?', url, re.I | re.ASCII) if isinstance(url, str) else None
         if (match and match[1].split('/')[1] not in {'.', '..'} and match[1].casefold().removesuffix('.git') != recorded
                 and str(doc.get('ghsa_id')).upper() == ident.upper()):
-            hints[ident] = url
-    return hints
+            repositories[ident] = url
+    return {**({'ledger_repo': row.get('repo'), 'ghsa_source_code_locations': repositories} if repositories else {}),
+            **({'issuer_linked_advisories': {k: sorted(urls) for k, urls in linked.items()}} if linked else {})}
 
 
 def next_case(out, ledger, leader, fetch=True, *, new_only=False):
@@ -251,9 +264,11 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
                 for route in finding["routes"]:
                     if route["id"] == finding["next_permitted_route"]:
                         pending.append({"dimension": dimension, "question": route["question"], "source": route["source"]})
-        hints = repository_discrepancies(directory / "inputs", row) if state["phase"] == "PREPARED" else {}
+        hints = source_hints(directory / "inputs", row) if state["phase"] == "PREPARED" else {}
+        if hints.get("issuer_linked_advisories") and phase != "NEEDS_RECHECK":
+            action = "Check whether each issuer link identifies this vulnerability, a replacement, or a related issue. " + action
         return {"run": run, "case": directory.name, "class_id": cid, "advisory_ids": row["advisory_ids"],
-                **({"ledger_repo": row.get("repo"), "ghsa_source_code_locations": hints} if hints else {}),
+                **hints,
                 "phase": phase if phase == "NEEDS_RECHECK" else state["phase"],
                 "next": action,
                 "last_accepted_conclusion": case.radar_dossier.conclusion(record),

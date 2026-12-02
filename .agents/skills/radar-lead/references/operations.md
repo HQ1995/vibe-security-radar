@@ -47,7 +47,9 @@ For a tool-free review, generate the assignment with `prompt --host magpie-docum
 When the ledger names a GitHub repository, `prepare` captures both the global GHSA
 and the public repository advisory. Compare their disposition and release fields.
 Preparing a case also retains repository advisories linked from its CNA. The source index
-marks these with `referenced_by`. Compare the issuer's link, reported change, release and
+marks these with `referenced_by`. For a prepared case, `next` also lists GHSA links in the
+verified issuer record whose identifiers are missing from the case. A link may describe a
+replacement or another finding in the same bulletin. Compare the issuer's link, reported change, release and
 reporter with the maintainer's record before adding a confirmed alias to the ledger.
 After a confirmed alias or the product repository changes in the ledger, `next` or another
 `prepare` refreshes an unassigned case. It keeps the claim and prior packet for comparison.

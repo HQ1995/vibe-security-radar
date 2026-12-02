@@ -1114,6 +1114,39 @@ def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):
     assert radar_case.read(c / 'case.json')['advisory_ids'] == refreshed['advisory_ids']
 
 
+def test_next_shows_issuer_links_outside_the_current_identity(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    cve, known, new = 'CVE-2026-46482', 'GHSA-1234-5678-90ab', 'GHSA-v2h7-4jp7-j6hh'
+    row = fake.rows['alias-a']['row']
+    row['advisory_ids'] = [cve, known]
+    ledger = tmp_path / 'export'
+    ledger.write_text(json.dumps(row) + '\n')
+    out = tmp_path / 'pass'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    def opening():
+        return radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    first = opening()
+    inputs = radar_case.case_dir(first['run'], first['case']) / 'inputs'
+    cna = inputs / f'00-{cve}-CNA.json'
+    url = 'https://github.com/mybb/mybb/security/advisories/'
+    doc = {'cveMetadata': {'cveId': cve}, 'containers': {'cna': {'references': [
+        {'url': url + new}, {'url': url + known}, {'url': url + new}]}}}
+    index = radar_case.read(inputs / 'SOURCES.json')
+    receipt = {'id': cve, 'file': cna.name, 'retained': True}
+    index['sources'].append(receipt)
+    for body, expected in [(doc, {cve: [url + new]}), (dict(doc, cveMetadata={'cveId': 'CVE-2026-9999'}), {}), ([], {})]:
+        radar_case.write(cna, body)
+        receipt['sha256'] = digest(cna)
+        radar_case.write(inputs / 'SOURCES.json', index)
+        result = opening()
+        assert result.get('issuer_linked_advisories', {}) == expected
+        assert ('issuer link' in result['next']) == bool(expected)
+        assert result['advisory_ids'] == row['advisory_ids']
+    radar_case.write(cna, doc)
+    assert 'issuer_linked_advisories' not in opening()
+
+
 def test_next_refreshes_a_corrected_repository_before_assignment(env, tmp_path):
     import radar_pass
     fake, _ = env

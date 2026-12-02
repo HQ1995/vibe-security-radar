@@ -177,7 +177,7 @@ def cna_repository_advisories(path: Path, advisory: str):
         cve = read(path)
     except (UnicodeError, ValueError):
         return
-    metadata = cve.get('cveMetadata')
+    metadata = cve.get('cveMetadata') if isinstance(cve, dict) else None
     if not isinstance(metadata, dict) or metadata.get('cveId') != advisory.upper():
         return
     containers = cve.get('containers')
