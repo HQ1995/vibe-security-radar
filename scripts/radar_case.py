@@ -800,10 +800,19 @@ def reopen(run: str, key: str) -> dict:
 
 
 def review_of(case: Path, review: dict | None = None) -> dict:
-    if review is None:
-        review = read(case / 'reviewer' / 'review.json')
     sealed = {p: sha for name, entry in read(case / 'SEAL.json').items() if name != 'at'
               for p, sha in entry['files'].items()}
+    if review is None:
+        review = read(case / 'reviewer' / 'review.json')
+    elif isinstance(review.get('evidence'), list):
+        pins = []
+        for item in review['evidence']:
+            if isinstance(item, str):
+                if item not in sealed or not Path(item).is_file() or digest(Path(item)) != sealed[item]:
+                    raise ValueError(f'reviewer source path is not an intact sealed file: {item}')
+                item = {'path': item, 'sha256': sealed[item]}
+            pins.append(item)
+        review = {**review, 'evidence': pins}
     sealed.update({str(p): digest(p) for p in files_of(case / 'inputs')})
     reviewer_receipts = {str(p): digest(p) for p in files_of(case / 'reviewer' / 'evidence')}
     sealed.update(reviewer_receipts)

@@ -942,7 +942,8 @@ def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
               'reviewed_dimensions': list(RESEARCH_FIELDS), 'follow_ups': []}
     path = tmp_path / 'response.json'
     for invalid in (False, True):
-        obj = {**review, 'follow_ups': [{'question': 'Check later releases.'}]} if invalid else review
+        obj = {**review, 'follow_ups': [{'question': 'Check later releases.'}]} if invalid else {
+            **review, 'evidence': [pin['path']]}
         radar_case.write(path, {'model': 'model-a', 'status': 'completed', 'output': [{'type': 'message',
                          'content': [{'type': 'output_text', 'text': json.dumps(obj)}]}]})
         if invalid:
@@ -952,6 +953,22 @@ def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
             radar_case.receive_document(c, 'reviewer', path, key)
     assert radar_case.read(c / 'reviewer/review.json') == review
     assert len(list((c / 'scratch/reviewer').glob('response-*.json'))) == 2
+
+
+def test_review_path_requires_the_sealed_bytes(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    radar_case.seal('focus', '001')
+    review = {'decision': 'ACCEPT', 'basis': 'The issuer confirms the identity.',
+              'reviewed_dimensions': list(RESEARCH_FIELDS)}
+    with pytest.raises(ValueError, match='pinned'):
+        radar_case.review_of(c, {**review, 'evidence': [{**pin, 'sha256': pin['sha256'][1:]}]})
+    with pytest.raises(ValueError, match='intact sealed file'):
+        radar_case.review_of(c, {**review, 'evidence': [str(tmp_path / 'unknown')]})
+    source = Path(pin['path'])
+    source.chmod(0o600)
+    source.write_text('changed after sealing')
+    with pytest.raises(ValueError, match='intact sealed file'):
+        radar_case.review_of(c, {**review, 'evidence': [pin['path']]})
 
 
 def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):

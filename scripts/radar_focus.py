@@ -153,6 +153,8 @@ def document_prompt(role, info, dimensions, direct):
         target = 'primary report and frozen blind facts' if direct else 'adjudication, independent reports and blind facts'
         return head + (f"Review the {target} against the primary evidence. Return decision (ACCEPT or RETURN), "
                        "basis, evidence, reviewed_dimensions, follow_ups (a list of plain sentence strings) and next_question. "
+                       "For a sealed source, evidence may cite its exact absolute path as a string. "
+                       "For your own new evidence, include the path and exact SHA-256. "
                        "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")
     keys = 'record, research and decision' if role == 'adjudicator' else 'record and research'
