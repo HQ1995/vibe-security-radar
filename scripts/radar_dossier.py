@@ -12,9 +12,11 @@ def digest(data):
 
 
 def conclusion(record):
-    if isinstance(record.get('case_summary'), str) and record['case_summary'].strip():
-        return record['case_summary'].strip()
     verdict = record.get('verdict')
+    summary = record.get('case_summary')
+    legacy = f'An earlier review recorded {verdict} without a protocol version.' if verdict and not record.get('protocol_version') else ''
+    if isinstance(summary, str) and summary.strip():
+        return ' '.join(filter(None, (legacy, summary.strip())))
     causal = {
         'AI_ROOT_CAUSE': 'The accepted evidence attributes the introduction of the defect to an AI-assisted change.',
         'AI_CODE_FLAWED': 'The accepted evidence ties an AI-assisted change to flawed code, exposure or incomplete repair.',
@@ -27,7 +29,7 @@ def conclusion(record):
     repair = {'PRESENT': 'The repair carries an AI attribution marker.',
               'ABSENT': 'No AI marker was found on the examined repair.',
               'ANNOTATION_ONLY': 'The repair has an annotation of limited attribution scope.'}.get(state)
-    return ' '.join(filter(None, (causal, repair)))
+    return ' '.join(filter(None, (legacy or causal, repair)))
 
 
 def fingerprint(record):

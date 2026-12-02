@@ -25,6 +25,14 @@ class Archive:
         return self.db.execute(sql.replace('%s', '?'), params)
 
 
+def test_conclusion_keeps_the_review_summary_and_its_evidence_standard():
+    record = {'verdict': 'FALSE_POSITIVE', 'case_summary': 'The issuer withdrew the identifier.'}
+    assert dossier.conclusion(record) == ('An earlier review recorded FALSE_POSITIVE without a protocol version. '
+                                          'The issuer withdrew the identifier.')
+    assert dossier.conclusion({**record, 'protocol_version': 'current'}) == record['case_summary']
+    assert dossier.conclusion({}) == 'There is no accepted attribution for this case.'
+
+
 def test_dossier_follows_record_and_restores_sources_offline(tmp_path):
     archive = Archive()
     record = {'case_summary': 'The claimed defect predates the attributed change.'}
@@ -59,7 +67,9 @@ def test_dossier_follows_record_and_restores_sources_offline(tmp_path):
     with pytest.raises(ValueError, match='new dossier directory'):
         dossier.restore(archive, saved, out)
     saved['row']['causal_research'] = {'verdict': 'NOT_AI'}
-    assert dossier.restore(archive, saved, None)['source_archive'] is None
+    prior = dossier.restore(archive, saved, None)
+    assert prior['source_archive'] is None
+    assert prior['conclusion'] == 'An earlier review recorded NOT_AI without a protocol version.'
     with pytest.raises(ValueError, match='no matching archived'):
         dossier.restore(archive, saved, tmp_path / 'missing')
     saved['row']['causal_research'] = record
