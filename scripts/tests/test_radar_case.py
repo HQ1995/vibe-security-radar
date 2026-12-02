@@ -630,6 +630,8 @@ def test_adjudicator_sees_which_sealed_fields_disagree(env, tmp_path):
     assert radar_case.seal('focus', '001')['phase'] == 'SEALED'
     assignment = radar_case.prompt('focus', '001', 'adjudicator', 'model-strong', host='magpie-documents')
     assert 'Sealed auditor differences by resolution dimension: {"advisory": ["verdict"]}' in assignment
+    assert f'{json.dumps(list(RESEARCH_FIELDS))} in decision.reviewed_dimensions' in assignment
+    assert 'input_quality finding belongs only in decision.resolutions' in assignment
 
 
 def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):

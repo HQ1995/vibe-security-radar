@@ -434,7 +434,9 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
         records = {lane: read(case / lane / 'record.json') for lane in lanes}
         differences = {dim: list(fields) for dim, fields in research_differences_many(records).items()}
         text += (f"\nSealed auditor differences by resolution dimension: {json.dumps(differences)}. "
-                 "Explain each listed dimension in decision.resolutions, plus any dimension where your final record differs.")
+                 "Explain each listed dimension in decision.resolutions, plus any dimension where your final record differs. "
+                 f"After checking each one, record exactly {json.dumps(list(RESEARCH_FIELDS))} in decision.reviewed_dimensions. "
+                 "An input_quality finding belongs only in decision.resolutions.")
     if method and role in ('adjudicator', 'reviewer'):
         versions = [int(m[1]) for directory in case.glob('reviewer-v*')
                     if (m := re.fullmatch(r'reviewer-v(\d+)', directory.name))]
