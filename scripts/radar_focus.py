@@ -177,16 +177,18 @@ def document_prompt(role, info, dimensions, direct):
     return result
 
 
-def _message_value(text):
+def _message_value(text, *, required=False):
     text = text.strip()
     if text.startswith('```') and text.endswith('```') and '\n' in text:
         text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
     try:
         return load_record(text)
-    except ValueError:
+    except ValueError as exc:
         stop = re.search(r'(?im)^[^\n]{0,100}?\b(operating stop|safety refusal)\b[^\n]*', text)
         if stop:
             return {'stop': stop.group().strip()}
+        if required:
+            raise ValueError(f'invalid document reply: {exc}') from exc
         return None
 
 
@@ -206,14 +208,15 @@ def reply_object(response):
             return value
         texts.append(text)
         if msg.get('phase') == 'final_answer':
-            finals.append(value)
+            finals.append(text)
 
     if any(msg.get('phase') for msg in messages):
-        value = finals[0] if len(finals) == 1 else None
+        if len(finals) != 1:
+            raise ValueError('invalid document reply: expected one final answer')
+        text = finals[0]
     else:
-        value = _message_value('\n'.join(texts))
-    if value is None:
-        raise ValueError('invalid document reply; inspect the retained original before retrying')
+        text = '\n'.join(texts)
+    value = _message_value(text, required=True)
     if response.get('status') != 'completed' and not value.get('stop'):
         raise ValueError('incomplete provider reply; inspect the original')
     return value

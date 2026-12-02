@@ -986,12 +986,17 @@ def test_document_delivery_separates_progress_and_preserves_stops():
     for msgs in ([progress], [progress, final, final], [progress, message('final_answer', 'No record')]):
         with pytest.raises(ValueError, match='invalid document reply'):
             parse({**response, 'output': msgs})
+    duplicate = '{"claims":{"auditor2":"first","auditor2":"second"}}'
+    for msgs in ([progress, message('final_answer', duplicate)], [message(None, duplicate)]):
+        with pytest.raises(ValueError, match="duplicate JSON key 'auditor2'"):
+            parse({**response, 'output': msgs})
     with pytest.raises(ValueError, match='incomplete'):
         parse({**response, 'status': 'incomplete'})
     for warning in (message('commentary', '{"stop":"source access stopped"}'),
                     message('commentary', 'Operating stop: source access stopped.'),
                     {'type': 'message', 'phase': 'commentary', 'content': [{'type': 'refusal', 'refusal': 'refused'}]}):
         assert parse({**response, 'output': [warning, final]})['stop']
+        assert parse({**response, 'output': [message('final_answer', duplicate), warning]})['stop']
 
 
 def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
