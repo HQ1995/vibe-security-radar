@@ -1062,6 +1062,27 @@ def test_document_trailing_comma_preserves_values_and_rejects_ambiguous_input():
             parse(invalid)
 
 
+def test_invalid_document_keeps_previous_report_and_working_draft(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    radar_case.prompt('focus', '001', 'auditor1', 'primary-model', host='magpie-documents')
+    role = c / 'auditor1'
+    scratch = c / 'scratch/auditor1'
+    saved = {p: p.read_bytes() for p in [*role.glob('*.*'), scratch / 'submission.json']}
+    for invalid in ('evidence', 'format'):
+        draft = radar_case.read(role / 'submission.json')
+        if invalid == 'evidence':
+            draft['research']['ai']['evidence'] = [{**pin, 'sha256': '0' * 64}]
+        else:
+            draft['unexpected'] = True
+        response = tmp_path / 'reply.json'
+        radar_case.write(response, {'model': 'primary-model', 'status': 'completed', 'output': [{'type': 'message',
+                         'content': [{'type': 'output_text', 'text': json.dumps(draft)}]}]})
+        with pytest.raises(ValueError, match='missing or changed' if invalid == 'evidence' else 'optional execution_notes'):
+            radar_case.receive_document(c, 'auditor1', response, digest(c / 'assignments/auditor1.md'))
+        assert (scratch / f'response-{digest(response)}.json').read_bytes() == response.read_bytes()
+        assert all(path.read_bytes() == content for path, content in saved.items())
+
+
 def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
     c, pin = focused_pair(tmp_path)
     radar_case.seal('focus', '001')

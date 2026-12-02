@@ -504,12 +504,15 @@ def receive_document(case, role, reply_path, assignment_hash):
         write(directory / 'review.json', review_of(case, answer))
     else:
         answer = document_submission(answer, info)
-        draft = scratch / 'submission.json'
-        write(draft, answer)
-        radar_submission.render(directory, draft)
-        problems = lint(directory, info['class_id'])
+        problems = lint_findings(directory, info['class_id'], answer['record'],
+                                 answer.get('research'), info.get('contract', {}))
         if problems:
             raise ValueError('; '.join(problems))
+        with TemporaryDirectory(dir=scratch) as tmp:
+            draft = Path(tmp) / 'submission.json'
+            write(draft, answer)
+            radar_submission.render(directory, draft)
+            draft.replace(scratch / draft.name)
     return {'case': info['key'], 'role': role, 'received': archive.name}
 
 
@@ -560,6 +563,26 @@ def lint(directory: Path, class_id: str) -> list[str]:
         record, research = read(directory / 'record.json'), read(directory / 'research.json')
     except (OSError, ValueError) as exc:
         return [f'{directory.name}: {exc}']
+    info_path = directory.parent / 'case.json'
+    info = read(info_path) if info_path.is_file() else {}
+    problems = lint_findings(directory, class_id, record, research, info.get('contract', {}))
+    submitted = directory / 'submission.json'
+    if not submitted.exists() and info.get('single_draft'):
+        problems.append(f'{directory.name}: render the single-draft submission first')
+    if submitted.exists():
+        try:
+            outputs = radar_submission.documents(read(submitted), directory.name == 'adjudicator')
+            problems.extend(f'{directory.name}: {name} differs from submitted draft' for name, body in outputs.items()
+                            if not (directory / name).is_file() or (directory / name).read_bytes() != body.encode())
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            problems.append(f'{directory.name}: invalid submitted draft: {exc}')
+    return problems
+
+
+def lint_findings(directory, class_id, record, research, contract_info):
+    work = research.get('research', research) if isinstance(research, dict) else None
+    if not isinstance(work, dict):
+        return [f'{directory.name}: research must be an object']
     problems = []
     if record.get('class_id') != class_id:
         problems.append(f'{directory.name}: record class_id must be {class_id}')
@@ -578,14 +601,11 @@ def lint(directory: Path, class_id: str) -> list[str]:
         else:
             checked_hashes.add(item['sha256'])
 
-    errors, _, _, _ = check_research_work(research.get('research', research), class_id, receipt)
-    submitted = directory / 'submission.json'
-    info_path = directory.parent / 'case.json'
-    contract_info = read(info_path).get('contract', {}) if info_path.is_file() else {}
+    errors, _, _, _ = check_research_work(work, class_id, receipt)
     if contract_info.get('case_dossier'):
         if not isinstance(record.get('case_summary'), str) or not record['case_summary'].strip():
             problems.append(f'{directory.name}: case_summary must explain the supported claim and AI roles')
-        for dim, detail in research.get('research', research).items():
+        for dim, detail in work.items():
             if not isinstance(detail, dict) or not source_locators(detail.get('source_locator')):
                 problems.append(f'{directory.name}: {dim} needs a source_locator for its decisive finding')
     if contract_info.get('withdrawal_review'):
@@ -595,15 +615,6 @@ def lint(directory: Path, class_id: str) -> list[str]:
             for alias, entry in record.get('withdrawal_review', {}).items():
                 if any(pin['sha256'] not in checked_hashes for pin in entry['sources']):
                     problems.append(f'{directory.name}: {alias} cites a withdrawal source missing from research evidence')
-    if not submitted.exists() and info_path.is_file() and read(info_path).get('single_draft'):
-        problems.append(f'{directory.name}: render the single-draft submission first')
-    if submitted.exists():
-        try:
-            outputs = radar_submission.documents(read(submitted), directory.name == 'adjudicator')
-            problems.extend(f'{directory.name}: {name} differs from submitted draft' for name, body in outputs.items()
-                            if not (directory / name).is_file() or (directory / name).read_bytes() != body.encode())
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-            problems.append(f'{directory.name}: invalid submitted draft: {exc}')
     return problems + [f'{directory.name}: {error}' for error in errors]
 
 
