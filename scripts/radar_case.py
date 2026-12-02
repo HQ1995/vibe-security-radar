@@ -398,7 +398,13 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
             errors = {lane: sealed[lane]['record_gate'] for lane in lanes if sealed[lane]['record_gate']}
             if errors:
                 text += f"\nInclude a structured input_quality resolution for these sealed input errors: {json.dumps(errors)}"
-        if role in ('adjudicator', 'reviewer') and route.get('return_question'):
+    if method and role in ('adjudicator', 'reviewer'):
+        versions = [int(m[1]) for directory in case.glob('reviewer-v*')
+                    if (m := re.fullmatch(r'reviewer-v(\d+)', directory.name))]
+        if versions:
+            returned = read(case / f'reviewer-v{max(versions)}' / 'review.json')
+            text += f"\nPrior source review basis: {returned['basis']}\nResolve the prior source review question: {returned['next_question']}"
+        elif route.get('return_question'):
             text += f"\nResolve the prior source review question: {route['return_question']}"
     path = case / 'assignments' / f'{role}.md'
     if path.exists():

@@ -612,7 +612,8 @@ def test_return_archives_direct_review_before_independent_escalation(env, tmp_pa
     assert radar_case.land('focus')[0]['phase'] == 'RETURNED'
     assert radar_case.reopen('focus', '001')['phase'] == 'EXPANDED'
     assert (c / 'reviewer-v1/review.json').exists() and not (c / 'gate.json').exists()
-    radar_case.prompt('focus', '001', 'auditor2', 'model-b')
+    blind_prompt = radar_case.prompt('focus', '001', 'auditor2', 'model-b', 'magpie-documents')
+    assert 'Alias conflict.' not in blind_prompt and 'Which alias is keyed?' not in blind_prompt
 
 
 def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
@@ -644,6 +645,15 @@ def test_expanded_documents_require_blind_evidence_and_can_land(env, tmp_path):
     assert set(resolution['claims']) == {'auditor1', 'auditor2'}
     assert radar_case.read(c / 'adjudicator/decision.json')['resolutions'] == decision['resolutions']
     radar_case.prompt('focus', '001', 'reviewer', 'model-strong')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'RETURN', 'basis': 'Only the release is credited.',
+                                                 'evidence': [pin], 'next_question': 'Which change was credited?'})
+    assert radar_case.land('focus')[0]['phase'] == 'RETURNED'
+    assert radar_case.reopen('focus', '001')['phase'] == 'SEALED'
+    continuation = radar_case.prompt('focus', '001', 'adjudicator', 'model-strong', 'magpie-documents')
+    assert 'Only the release is credited.' in continuation and 'Which change was credited?' in continuation
+    assert radar_case.check('focus', '001')['phase'] == 'CHECKED'
+    review_prompt = radar_case.prompt('focus', '001', 'reviewer', 'model-strong', 'magpie-documents')
+    assert 'Only the release is credited.' in review_prompt and 'Which change was credited?' in review_prompt
     radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': 'Source independently checked.',
                                                  'evidence': [pin]})
     assert radar_case.land('focus')[0]['phase'] == 'LANDED'
