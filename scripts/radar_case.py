@@ -172,21 +172,53 @@ def fetch_advisory(advisory_id: str, path: Path, *, issuer=False, repo=None) -> 
     return result
 
 
+def cna_repository_advisories(path: Path, advisory: str):
+    try:
+        cve = read(path)
+    except (UnicodeError, ValueError):
+        return
+    metadata = cve.get('cveMetadata')
+    if not isinstance(metadata, dict) or metadata.get('cveId') != advisory.upper():
+        return
+    containers = cve.get('containers')
+    cna = containers.get('cna') if isinstance(containers, dict) else None
+    if not isinstance(cna, dict) or not isinstance(cna.get('references'), list):
+        return
+    for ref in cna['references']:
+        url = ref.get('url') if isinstance(ref, dict) else None
+        if not isinstance(url, str):
+            continue
+        match = re.fullmatch(r'https://github\.com/([a-z0-9-]+/[\w.-]+)/security/advisories/'
+                             r'(ghsa-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})/?(?:[?#].*)?', url, re.I | re.ASCII)
+        if match and match[1].split('/')[1] not in {'.', '..'}:
+            yield match[1].lower(), 'GHSA-' + match[2][5:].lower()
+
+
 def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
     dest.mkdir()
     sources = []
+    references = {}
+    assigned = {((row.get('repo') or '').lower(), ident.upper()) for ident in row['advisory_ids']}
     for number, advisory in enumerate(row['advisory_ids']):
         entry = (fetch(advisory, dest / f'{number:02d}-{advisory}.json') if fetch else
                  {'retained': False, 'note': 'not retained when the case was prepared; retrieve the official record yourself'})
         sources.append({'id': advisory, **entry})
         if fetch and advisory.upper().startswith('CVE-'):
-            cna = fetch(advisory, dest / f'{number:02d}-{advisory}-CNA.json', issuer=True)
+            path = dest / f'{number:02d}-{advisory}-CNA.json'
+            cna = fetch(advisory, path, issuer=True)
             sources.append({'id': advisory, **cna})
+            if cna.get('retained'):
+                for repo, ghsa in cna_repository_advisories(path, advisory):
+                    if (repo, ghsa.upper()) not in assigned:
+                        references.setdefault((repo, ghsa), set()).add(advisory)
         elif (fetch and advisory.upper().startswith('GHSA-')
               and re.fullmatch(r'[A-Za-z0-9-]+/[\w.-]+', row.get('repo') or '', re.ASCII)
               and row['repo'].split('/')[1] not in {'.', '..'}):
             maintainer = fetch(advisory, dest / f'{number:02d}-{advisory}-repository.json', repo=row['repo'])
             sources.append({'id': advisory, **maintainer})
+    for number, ((repo, ghsa), issuers) in enumerate(references.items()):
+        entry = fetch(ghsa, dest / f'ref-{number:02d}-{ghsa}-repository.json', repo=repo)
+        sources.append({'id': ghsa, 'referenced_by': sorted(issuers), **entry})
     write(dest / 'SOURCES.json', {'cutoff': cutoff, 'sources': sources})
     (dest / 'README.md').write_text(
         f"# Case {row['class_id']}\n\n"
@@ -289,7 +321,7 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *,
     (case / 'manifest.txt').write_text(class_id + '\n')
     index = case / 'inputs/SOURCES.json'
     if index.is_file():
-        captured = list(dict.fromkeys(item['id'] for item in read(index)['sources']))
+        captured = list(dict.fromkeys(item['id'] for item in read(index)['sources'] if 'referenced_by' not in item))
         if captured != row['advisory_ids']:
             if row['advisory_ids'][:len(captured)] != captured:
                 raise ValueError('neutral sources disagree with the canonical identity')

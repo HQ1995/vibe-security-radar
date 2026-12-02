@@ -46,7 +46,9 @@ operating stop ends the run.
 For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
 When the ledger names a GitHub repository, `prepare` captures both the global GHSA
 and the public repository advisory. Compare their disposition and release fields.
-If the CNA links an unlisted GHSA, compare the identifiers in the published repository advisory.
+Preparing a case also retains repository advisories linked from its CNA. The source index
+marks these with `referenced_by`. Compare the issuer's link, reported change, release and
+reporter with the maintainer's record before adding a confirmed alias to the ledger.
 After an alias is added to the ledger, `next` or another `prepare` refreshes an unassigned case.
 The case keeps its claim and prior packet, and both blind readers receive the expanded identity.
 Send the assignment, field definitions and primary evidence in a fresh request.

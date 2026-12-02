@@ -748,6 +748,30 @@ def test_neutral_packet_preserves_the_issuer_and_distributor_records(tmp_path):
         {"description": "Original claim"}, {"replacedBy": ["CVE-2025-10001"]}, {"description": "Original claim"}]
 
 
+def test_cna_links_are_evidence_until_the_identity_is_confirmed(tmp_path):
+    cve, other = 'CVE-2026-63088', 'CVE-2026-63306'
+    known, linked = 'GHSA-4mcc-p83c-r77q', 'GHSA-xhww-5g9p-vvq5'
+    base = 'https://github.com/Owner/Project/security/advisories/'
+    def fetch(ident, path, *, issuer=False, repo=None):
+        if issuer:
+            urls = [base + known, base + linked, base.lower() + linked + '#history',
+                    base.replace('github.com', 'github.com.example.org') + 'GHSA-8888-9999-aaaa']
+            body = {'cveMetadata': {'cveId': ident}, 'containers': {'cna': {'references': [{'url': u} for u in urls]}}}
+        else:
+            body = {'ghsa_id': ident} if repo else {}
+        radar_case.write(path, body)
+        return {'file': path.name, 'sha256': digest(path), 'retained': True}
+    folder = tmp_path / 'inputs'
+    row = {'class_id': 'case', 'repo': 'Owner/Project', 'advisory_ids': [cve, known, other]}
+    radar_case.neutral_packet(folder, row, 'cutoff', fetch)
+    sources = radar_case.read(folder / 'SOURCES.json')['sources']
+    referenced = [s for s in sources if 'referenced_by' in s]
+    assert [(s['id'], s['referenced_by']) for s in referenced] == [(linked, sorted([cve, other]))]
+    assert radar_case.read(folder / referenced[0]['file']) == {'ghsa_id': linked}
+    assert len([s for s in sources if s['id'] == known]) == 2
+    assert list(radar_case.cna_repository_advisories(folder / f'00-{cve}-CNA.json', other)) == []
+
+
 def test_next_prefers_priority_and_resumes_without_a_second_claim(env, tmp_path):
     import radar_pass
     fake, _ = env
@@ -989,6 +1013,10 @@ def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):
     prepare('alias-a')
     c = radar_case.cases('pilot')[0]
     previous = radar_case.read(c / 'case.json')
+    index = c / 'inputs/SOURCES.json'
+    packet = radar_case.read(index)
+    packet['sources'].append({'id': 'GHSA-abcd-1234-5678', 'referenced_by': [IDS['alias-a']]})
+    radar_case.write(index, packet)
     original = (c / 'inputs/SOURCES.json').read_bytes()
     row = fake.rows['alias-a']
     row['revision'] += 1
