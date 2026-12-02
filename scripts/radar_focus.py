@@ -134,8 +134,7 @@ def document_prompt(role, info, dimensions, direct):
             "replacement, the other advisory's claim and upstream response. Record the effect on the case "
             "and cite the sources. An administrative withdrawal alone cannot close the case. Bind AI attribution to the specific introducing, exposing "
             "or incompletely repairing change. Distinguish fix-only AI and missing evidence. "
-            "An AI co-author disclosure on the established causal change is admissible at that change's scope. "
-            "Compare the authoring member to its parent and distinguish it from a squash or mainline landing. "
+            "Compare the authoring member to its parent. A single-parent commit can bundle unrelated changes. "
             "If a decisive fact is absent, name the missing fact. For an actual refusal or operating stop "
             'return {"stop":"reason"}.\n')
     if role != 'reviewer':
@@ -158,6 +157,7 @@ def document_prompt(role, info, dimensions, direct):
                        "basis, evidence, reviewed_dimensions, follow_ups (a list of plain sentence strings) and next_question. "
                        "Cite sealed sources by exact absolute path as strings. "
                        "For your own new evidence, include the path and exact SHA-256. "
+                       "For disputed AI attribution, identify the source that ties the marker to the causal change. "
                        "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")
     keys = 'record, research and decision' if role == 'adjudicator' else 'record and research'
