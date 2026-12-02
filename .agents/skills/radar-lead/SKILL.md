@@ -22,7 +22,7 @@ you review a case yourself.
 When the operator says “continue reviewing”, run `.venv/bin/python scripts/radar_pass.py next`.
 It resumes an available case or claims one case and prints the open question. Among open
 cases it finishes pending landings and source reviews before returning to evidence collection.
-While another case is being researched, `next --new` claims one unstarted case in the frozen order. Select a
+While another case is being researched, `next --new` claims one unstarted case using the same pass order and priorities. Select a
 frozen pass once with `next DIRECTORY --leader NAME`. Keep the previous judgment in
 the leader session and give the blind roles only the original sources. A pass-local
 `priority.txt` may list class IDs for earlier review within the frozen population.

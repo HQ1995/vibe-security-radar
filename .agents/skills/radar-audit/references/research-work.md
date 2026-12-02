@@ -52,6 +52,9 @@ empty string. Genuine remaining gaps use the other evidence grades and a named f
 remains, regardless of the grade or case verdict. `next_permitted_route` names a
 `PENDING` or `FAILED` route. `COMPLETE` requires a null next route and no unfinished
 route; a non-BOUND conclusion also needs a nonempty `missing_fact` and route history.
+Evaluate each dimension against its own question. An unknown introducing change can leave
+`bic` and `ai` open while the issuer, repair and release records settle other dimensions.
+When a missing fact also affects another dimension, explain which finding would change.
 Completion is the researcher's claim about the recorded questions and evidence available
 at that point, not proof that every possible source was discovered. Omitted or invalid
 research objects are unassessed, never zero outstanding work.
