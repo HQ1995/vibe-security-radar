@@ -32,7 +32,12 @@ def test_dossier_follows_record_and_restores_sources_offline(tmp_path):
     src = tmp_path / 'original'
     src.write_bytes(b'retained primary statement')
     sha = dossier.digest(src.read_bytes())
-    findings = [('bic', 'The parent already contains the change.', 'section 1', None, src, sha)]
+    finding = 'The parent already contains the change.'
+    url = 'https://example.org/history'
+    findings = [('bic', finding, 'section 1', None, src, sha),
+                ('ai', 'The author confirmed their role.', 'signature', url, src, sha),
+                ('bic', 'The change shipped later.', 'tag', None, src, sha),
+                ('bic', finding, 'section 3', url, src, sha)]
     bundle = dossier.pack(record, findings)
     for revision in (1, 1, 2):
         dossier.store(archive, 'one', revision, record, bundle)
@@ -44,7 +49,12 @@ def test_dossier_follows_record_and_restores_sources_offline(tmp_path):
     out = tmp_path / 'clean'
     assert dossier.restore(archive, {**saved, 'revision': 3}, out)['sources_verified'] == 1
     assert (out / 'sources' / sha).read_bytes() == b'retained primary statement'
-    assert 'section 1' in (out / 'CASE.md').read_text()
+    report = (out / 'CASE.md').read_text()
+    assert report.count('## bic') == report.count(finding) == 1
+    assert report.count(f'](sources/{sha})') == len(findings)
+    assert (f'{finding}\n\n- [section 1](sources/{sha})\n- [section 3](sources/{sha}) · {url}'
+            in report)
+    assert report.index('[section 3]') < report.index('[tag]') < report.index('## ai') < report.index('[signature]')
     assert json.loads((out / 'case.json').read_text())['source_archive_revision'] == 2
     with pytest.raises(ValueError, match='new dossier directory'):
         dossier.restore(archive, saved, out)

@@ -133,10 +133,17 @@ def restore(conn, saved, out):
         (dest / 'case.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2) + '\n')
         (dest / 'SHA256SUMS').write_text(''.join(f'{sha}  sources/{sha}\n' for sha in hashes))
         report = ['# ' + ', '.join(row['advisory_ids']), summary['conclusion']]
+        sections = {}
         for claim in manifest['claims']:
-            sha = claim['sha256']
-            report.extend([f"## {claim['dimension']}", claim['finding'],
-                           f"[{claim['locator']}](sources/{sha})" + (f" · {claim['url']}" if claim.get('url') else '')])
+            findings = sections.setdefault(claim['dimension'], {})
+            citation = f"- [{claim['locator']}](sources/{claim['sha256']})"
+            if claim.get('url'):
+                citation += f" · {claim['url']}"
+            findings.setdefault(claim['finding'], []).append(citation)
+        for dimension, findings in sections.items():
+            report.append(f'## {dimension}')
+            for finding, citations in findings.items():
+                report.extend([finding, '\n'.join(citations)])
         if record.get('remaining_gap'):
             report.extend(['## Open question', str(record['remaining_gap'])])
         (dest / 'CASE.md').write_text('\n\n'.join(report) + '\n')
