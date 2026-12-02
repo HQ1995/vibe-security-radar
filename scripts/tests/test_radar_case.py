@@ -603,6 +603,30 @@ def test_material_disagreement_cannot_use_the_direct_path(env, tmp_path):
         radar_case.seal('focus', '001')
 
 
+def test_bundle_retains_neutral_citations_also_sealed_as_the_authors_evidence(env, tmp_path):
+    c, pin = focused_pair(tmp_path)
+    primary = c / 'auditor1'
+    evidence = primary / 'evidence'
+    evidence.mkdir(exist_ok=True)
+    draft = radar_case.read(primary / 'submission.json')
+    index = radar_case.read(c / 'inputs/SOURCES.json')
+    for name in ('release', 'unverified', 'failed'):
+        path = c / 'inputs' / name
+        path.write_text(name)
+        (evidence / name).write_text('different' if name == 'unverified' else name)
+        draft['research']['versions']['evidence'].append({'path': str(path), 'sha256': digest(path)})
+        if name == 'failed':
+            index['sources'].append({'file': name, 'retained': False})
+    radar_case.write(c / 'inputs/SOURCES.json', index)
+    src = c / 'scratch/auditor1/submission.json'
+    radar_case.write(src, draft)
+    radar_case.radar_submission.render(primary, src)
+    assert radar_case.seal('focus', '001')['phase'] == 'CHECKED'
+    radar_case.write(c / 'reviewer/review.json', {'basis': 'Checked the original release.', 'evidence': [pin]})
+    bundle = radar_case.case_bundle(c, draft['record'])
+    assert set(bundle['blobs']) == {pin['sha256'], digest(c / 'inputs/release')}
+
+
 def test_return_archives_direct_review_before_independent_escalation(env, tmp_path):
     c, pin = focused_pair(tmp_path)
     radar_case.seal('focus', '001')
@@ -1022,6 +1046,30 @@ def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
             radar_case.receive_document(c, 'reviewer', path, key)
     assert radar_case.read(c / 'reviewer/review.json') == review
     assert len(list((c / 'scratch/reviewer').glob('response-*.json'))) == 2
+
+
+def test_document_pins_only_move_between_matching_neutral_and_owned_sources(tmp_path):
+    role = tmp_path / 'auditor2'
+    owned, inputs = role / 'evidence', tmp_path / 'inputs'
+    owned.mkdir(parents=True)
+    inputs.mkdir()
+    for src, other in ((inputs, owned), (owned, inputs)):
+        original = src / (src.name + '.json')
+        original.write_bytes(b'primary source')
+        missing = other / original.name
+        pin = {'path': str(missing), 'sha256': digest(original)}
+        locate = radar_case.locate_document_pins
+        assert locate({'evidence': [pin]}, role)['evidence'] == [{**pin, 'path': str(original)}]
+        for wrong in ({**pin, 'sha256': '0' * 64}, {**pin, 'path': str(tmp_path / 'auditor1/evidence' / original.name)}):
+            assert locate(wrong, role) == wrong
+        missing.write_bytes(b'changed bytes')
+        assert locate(pin, role) == pin
+        missing.unlink()
+        original.rename(tmp_path / 'elsewhere')
+        original.symlink_to(tmp_path / 'elsewhere')
+        assert locate(pin, role) == pin
+        original.unlink()
+        (tmp_path / 'elsewhere').unlink()
 
 
 def test_review_path_requires_the_sealed_bytes(env, tmp_path):

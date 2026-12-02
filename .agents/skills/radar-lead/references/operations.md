@@ -71,6 +71,12 @@ the returned files. It can move an unambiguous nested research sidecar into the
 submission envelope. If the model omitted the ID list but explicitly identified
 every assigned alias and its keyed disposition, the importer restores their assignment
 order. The original model reply is retained. Inspect an invalid reply before retrying.
+If a citation swaps the neutral inputs and the role's own evidence directory, the importer
+can resolve the missing file by its exact filename and SHA-256. An existing changed file
+still fails validation.
+Index extra primary documents in `inputs/SOURCES.json` before the blind reading. Later
+sources go in the reviewing role's evidence directory. A frozen neutral citation can also
+be archived from an identically named and hashed copy sealed as that role's evidence.
 
 The launcher uses bubblewrap on first launch and checkpoint resume. The role starts
 in its scratch directory. Its scratch and delivery directories are the only writable

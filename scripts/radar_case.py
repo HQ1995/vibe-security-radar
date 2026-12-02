@@ -489,6 +489,7 @@ def receive_document(case, role, reply_path, assignment_hash):
         return stop(info['run'], info['key'], str(answer['stop']), archive)
     if auditor_model(response.get('model')) != auditor_model(meta['model']):
         raise ValueError('response model differs from its assignment')
+    answer = locate_document_pins(answer, directory)
     if role == 'factcheck':
         radar_focus.validate_facts(case, info, answer)
         write(directory / 'facts.json', answer)
@@ -503,6 +504,23 @@ def receive_document(case, role, reply_path, assignment_hash):
         if problems:
             raise ValueError('; '.join(problems))
     return {'case': info['key'], 'role': role, 'received': archive.name}
+
+
+def locate_document_pins(value, directory):
+    if isinstance(value, list):
+        return [locate_document_pins(item, directory) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if set(value) == {'path', 'sha256'} and isinstance(value['path'], str):
+        source = directory / value['path']
+        inputs, owned = directory.parent / 'inputs', directory / 'evidence'
+        if source.parent in (inputs, owned) and source.resolve() == source and not source.exists():
+            alternate = (owned if source.parent == inputs else inputs) / source.name
+            if (alternate.resolve() == alternate and alternate.is_file() and alternate.stat().st_nlink == 1
+                    and digest(alternate) == value['sha256']):
+                return {**value, 'path': str(alternate)}
+        return value
+    return {key: locate_document_pins(item, directory) for key, item in value.items()}
 
 
 def document_submission(answer, info):
@@ -1060,6 +1078,7 @@ def case_bundle(case, record):
     sealed = {path: sha for name, section in read(case / 'SEAL.json').items() if name != 'at'
               for path, sha in section['files'].items()}
     inputs = read(case / 'inputs/SOURCES.json')['sources']
+    indexed_names = {source.get('file') for source in inputs}
     urls, retained = {}, set()
     for source in inputs:
         if source.get('retained') and source.get('file'):
@@ -1076,7 +1095,9 @@ def case_bundle(case, record):
             if sealed.get(str(path)) != sha:
                 raise ValueError(f'source is not a sealed receipt: {path}')
             parts = path.relative_to(case).parts
-            if str(path) in retained or (len(parts) > 2 and parts[1] in ('evidence', 'checks')):
+            owned_copy = (path.parent == case / 'inputs' and path.name not in indexed_names
+                          and sealed.get(str(owner / 'evidence' / path.name)) == sha)
+            if str(path) in retained or owned_copy or (len(parts) > 2 and parts[1] in ('evidence', 'checks')):
                 locations = source_locators(locator)
                 specific = [item for item in locations if item.startswith(path.name + ':')]
                 findings.append((dimension, finding, ' · '.join(specific or locations) or path.name, urls.get(sha), path, sha))
