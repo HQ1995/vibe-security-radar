@@ -178,7 +178,9 @@ dossier and its claim-to-source index.
 
 Put supported version boundaries and the minimum repair set in the record fields
 (`affected_versions`, `fixed_versions`, `fixed_release`, `minimum_fix_set`) as well as
-explaining them in the research findings. The blind checker uses the same field names in `details`.
+explaining them in the research findings. Use lists for affected and fixed versions.
+Put channel-specific boundaries, such as a later package publication, in `versions`.
+The blind checker uses the same field names in `details`.
 
 ## Verdict rules
 

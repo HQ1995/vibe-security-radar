@@ -755,6 +755,11 @@ def test_focused_negatives_have_a_repeatable_full_audit_sample(env, tmp_path):
     result = radar_case.radar_focus.route(c, info, value, work, facts)
     assert result == {'path': 'expanded', 'reasons': ['affected_versions only in primary record',
                       'fixed_release differs', 'fixed_versions only in blind facts']}
+    facts['details']['affected_versions'] = '1.0'
+    reasons = radar_case.radar_focus.route(c, info, value, work, facts)['reasons']
+    assert reasons == ['fixed_release differs', 'fixed_versions only in blind facts']
+    facts['details']['affected_versions'] = '< 1.0'
+    assert 'affected_versions differs' in radar_case.radar_focus.route(c, info, value, work, facts)['reasons']
 
 
 def test_return_after_full_adjudication_keeps_the_prior_direct_review(env):
@@ -963,6 +968,8 @@ def test_compare_identity_vocabulary_before_freezing_blind_facts(env, tmp_path):
         radar_case.radar_focus.validate_facts(c, info, facts)
     facts['details'] = {'identity_class': 'HUMAN_GH_NOREPLY'}
     radar_case.radar_focus.validate_facts(c, info, facts)
+    with pytest.raises(ValueError, match='unknown blind detail fields: first_published_package'):
+        radar_case.radar_focus.validate_facts(c, info, {**facts, 'details': {'first_published_package': '2.1'}})
     compare = radar_case.radar_focus.comparable_details
     assert compare({'identity_class': 'human-gh-noreply'}) == compare(facts['details'])
     assert compare({'identity_class': 'PLACEHOLDER'}) != compare(facts['details'])

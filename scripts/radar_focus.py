@@ -17,6 +17,9 @@ DETAIL_FIELDS = (*RESEARCH_FIELDS['versions'], 'identity_class', 'disclosure_con
 
 def comparable_details(details):
     result = dict(details)
+    for key in ('affected_versions', 'fixed_versions'):
+        if isinstance(result.get(key), str):
+            result[key] = [result[key]]
     if isinstance(result.get('identity_class'), str):
         result['identity_class'] = result['identity_class'].strip().upper().replace('-', '_')
     if isinstance(result.get('disclosure_convention'), str):
@@ -64,8 +67,11 @@ def validate_facts(case, info, facts):
         raise ValueError('blind answer needs an attribution state and evidence-backed basis')
     if not (case / 'blind.json').exists() and 'details' in facts:
         details = facts['details']
-        if not isinstance(details, dict) or details.keys() - {*DETAIL_FIELDS, 'withdrawal_review'}:
-            raise ValueError('blind details must use the documented research field names')
+        if not isinstance(details, dict):
+            raise ValueError('blind details must be an object with the documented research field names')
+        unknown = details.keys() - {*DETAIL_FIELDS, 'withdrawal_review'}
+        if unknown:
+            raise ValueError(f'unknown blind detail fields: {", ".join(sorted(unknown))}')
         normalized = comparable_details(details)
         for key, values in (('identity_class', IDENTITY_CLASSES), ('disclosure_convention', DISCLOSURE_STATES)):
             value = normalized.get(key)
@@ -147,6 +153,9 @@ def document_prompt(role, info, dimensions, direct):
         head += "Each evidence receipt contains exactly path and sha256. Cite the supplied paths and exact SHA-256 values.\n"
         target = 'details' if role == 'factcheck' else 'record'
         head += (f"Put established version fields {RESEARCH_FIELDS['versions']} directly in {target}. "
+                 "Use lists for affected_versions and fixed_versions. Put channel-specific boundaries "
+                 "such as the first published package in versions. Use clone_head_sha only for the "
+                 "documented checkout head. "
                  f"Use that same object for minimum_fix_set, identity_class from {sorted(IDENTITY_CLASSES)} "
                  f"and disclosure_convention from {sorted(DISCLOSURE_STATES)}. Omit unknown detail fields.\n")
     if role == 'factcheck':
