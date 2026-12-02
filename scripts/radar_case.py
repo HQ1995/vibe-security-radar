@@ -233,9 +233,24 @@ def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
     for class_id in [line.strip() for line in manifest.read_text().splitlines() if line.strip()]:
         if class_id in known:
             directory = known[class_id]
-            if state_of(directory)['phase'] == 'PREPARING':
-                results.append(prepare_case(meta, directory, class_id, fetch_advisory if fetch else None,
-                                            len(lanes_of(read(directory / 'case.json'))), retry_hold=True))
+            with (directory / '.prompt.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                phase = state_of(directory)['phase']
+                info = read(directory / 'case.json')
+                current = None
+                if phase == 'PREPARED' and not info['roles'] and not any((directory / 'assignments').iterdir()):
+                    current = ledger(directory, 'get', class_id)
+                    ids = current['row']['advisory_ids']
+                    previous = info['advisory_ids']
+                    if ids == previous:
+                        continue
+                    if ids[:len(previous)] != previous:
+                        raise ValueError('reconcile changed advisory identity before dispatch')
+                    set_state(directory, 'PREPARING', next='Refresh the neutral packet for the confirmed aliases.')
+                    phase = 'PREPARING'
+                if phase == 'PREPARING':
+                    results.append(prepare_case(meta, directory, class_id, fetch_advisory if fetch else None,
+                                                len(lanes_of(info)), retry_hold=True, current=current))
             continue
         key = f'{len(list(root.glob("[0-9][0-9][0-9]"))) + 1:03d}'
         known[class_id] = root / key
@@ -243,7 +258,7 @@ def prepare_locked(run, manifest, leader, cutoff, fetch, auditors, single_draft)
     return results
 
 
-def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *, retry_hold=False) -> dict:
+def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *, retry_hold=False, current=None) -> dict:
     lanes = [f'auditor{n}' for n in range(1, auditors + 1)]
     if retry_hold:
         if read(case / 'case.json')['class_id'] != class_id or state_of(case)['phase'] not in {'FOREIGN_HOLD', 'PREPARING'}:
@@ -251,7 +266,7 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *,
     else:
         case.mkdir()
         write(case / 'case.json', {'class_id': class_id, 'lanes': lanes, 'roles': {}, 'key': case.name, 'run': meta['run']})
-    current = ledger(case, 'get', class_id)
+    current = current or ledger(case, 'get', class_id)
     row = current['row']
     info = {'run': meta['run'], 'key': case.name, 'class_id': class_id, 'advisory_ids': row['advisory_ids'],
             'repo': row.get('repo'), 'leader': meta['leader'], 'cutoff': meta['cutoff'], 'contract': contract(), 'single_draft': meta.get('single_draft', False),
@@ -272,6 +287,13 @@ def prepare_case(meta: dict, case: Path, class_id: str, fetch, auditors: int, *,
     info['claim'] = own[0] if own else claims.claim(claims.DEFAULT_CLAIMS, class_id, meta['leader'], scope=scope)
     write(case / 'case.json', info)
     (case / 'manifest.txt').write_text(class_id + '\n')
+    index = case / 'inputs/SOURCES.json'
+    if index.is_file():
+        captured = list(dict.fromkeys(item['id'] for item in read(index)['sources']))
+        if captured != row['advisory_ids']:
+            if row['advisory_ids'][:len(captured)] != captured:
+                raise ValueError('neutral sources disagree with the canonical identity')
+            index.parent.rename(case / f'inputs-before-{digest(index)}')
     if not (case / 'inputs').exists():
         with TemporaryDirectory(dir=case) as tmp:
             staged = Path(tmp) / 'inputs'
@@ -296,6 +318,8 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
     info = read(case / 'case.json')
     if 'claim' not in info:
         raise ValueError('case is not claimed; see status')
+    if state_of(case)['phase'] == 'PREPARING':
+        raise ValueError('finish preparing the neutral packet before assigning a role')
     lanes = lanes_of(info)
     if host == 'claude-code':
         raise ValueError('native Claude roles lack the required filesystem isolation; use the isolated role launcher')

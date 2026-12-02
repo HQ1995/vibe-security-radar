@@ -163,7 +163,7 @@ def progress(out, ledger):
             "by_state": dict(counts)}
 
 
-def next_case(out, ledger, leader, fetch=True):
+def next_case(out, ledger, leader, fetch=True, *, new_only=False):
     records = list(pass_cases(out, ledger))  # Validate the complete frozen population before claiming.
     meta = case.read(out / "pass.json")
     occupancy = case.claims.state(case.claims.load(case.claims.DEFAULT_CLAIMS))
@@ -175,6 +175,8 @@ def next_case(out, ledger, leader, fetch=True):
     ready = {"REVIEW_ACCEPTED": 0, "RESEARCH_BLOCKED": 0, "CHECKED": 1, "SEALED": 1}
     records.sort(key=lambda item: (item[3] is None, ready.get(item[2], 2), rank.get(item[1], len(rank))))
     for run, cid, phase, directory, row in records:
+        if new_only and directory is not None:
+            continue
         root = case.run_dir(run)
         if not row or phase in {"VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "STOPPED"} or (root / "STOP").exists():
             continue
@@ -220,10 +222,11 @@ def next_case(out, ledger, leader, fetch=True):
                 "open_question": state.get("next_question") or (pending[0]["question"] if pending else record.get("remaining_gap")),
                 **({"next_sources": pending} if pending else {}),
                 **({"problems": state["problems"]} if state.get("problems") else {})}
-    return {"next": "No available case for this leader.", **progress(out, ledger)}
+    message = "No available unstarted case for this leader." if new_only else "No available case for this leader."
+    return {"next": message, **progress(out, ledger)}
 
 
-def resume(out=None, leader=None):
+def resume(out=None, leader=None, *, new_only=False):
     pointer = case.REPO / ".ai-slop" / "state" / "active-pass.json"
     pointer.parent.mkdir(parents=True, exist_ok=True)
     with pointer.with_suffix(".lock").open("a") as lock:
@@ -233,7 +236,7 @@ def resume(out=None, leader=None):
             raise ValueError("select a frozen pass once with next DIRECTORY --leader NAME")
         out = Path(out or saved["directory"]).resolve()
         leader = leader or (saved.get("leader") if saved.get("directory") == str(out) else None) or "codex-case-review"
-        result = next_case(out, ledger_store.DEFAULT_LEDGER, leader)
+        result = next_case(out, ledger_store.DEFAULT_LEDGER, leader, new_only=new_only)
         case.write(pointer, {"directory": str(out), "leader": leader})
         return result
 
@@ -249,12 +252,13 @@ if __name__ == "__main__":
     nxt = sub.add_parser("next", help="resume or claim one available case from the active pass")
     nxt.add_argument("directory", nargs="?", type=Path)
     nxt.add_argument("--leader")
+    nxt.add_argument("--new", action="store_true", help="claim an unstarted case while other cases are in progress")
     args = cli.parse_args()
     ledger = ledger_store.DEFAULT_LEDGER
     if args.command == "freeze":
         result = freeze(args.directory, ledger, args.cutoff, args.batch_size)
     elif args.command == "next":
-        result = resume(args.directory, args.leader)
+        result = resume(args.directory, args.leader, new_only=args.new)
     else:
         result = progress(args.directory, ledger)
     print(json.dumps(result, sort_keys=True))

@@ -46,6 +46,9 @@ operating stop ends the run.
 For a tool-free review, generate the assignment with `prompt --host magpie-documents`.
 If a global GHSA lookup returns 404, `prepare` also checks the public repository
 advisory when the ledger names a GitHub repository. Both receipts stay in the source index.
+If the CNA links an unlisted GHSA, compare the identifiers in the published repository advisory.
+After a confirmed alias is added to the ledger, repeat `prepare` before the first assignment.
+It keeps the claim and prior packet and captures the expanded identity for both blind readers.
 Send the assignment, field definitions and primary evidence in a fresh request.
 Include the GHSA claim, identifiers, references and review type, and the CNA reason
 and `replacedBy` field. Follow replacement records and cited upstream statements

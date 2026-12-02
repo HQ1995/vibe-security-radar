@@ -948,3 +948,42 @@ def test_invalid_review_is_archived_without_replacing_the_review(env, tmp_path):
             radar_case.receive_document(c, 'reviewer', path, key)
     assert radar_case.read(c / 'reviewer/review.json') == review
     assert len(list((c / 'scratch/reviewer').glob('response-*.json'))) == 2
+
+
+def test_prepare_refreshes_confirmed_aliases_before_the_first_assignment(env):
+    fake, prepare = env
+    prepare('alias-a')
+    c = radar_case.cases('pilot')[0]
+    previous = radar_case.read(c / 'case.json')
+    original = (c / 'inputs/SOURCES.json').read_bytes()
+    row = fake.rows['alias-a']
+    row['revision'] += 1
+    row['row']['advisory_ids'] = [IDS['alias-a'], 'CVE-2025-12345']
+    assert prepare('alias-a')[0]['phase'] == 'PREPARED'
+    refreshed = radar_case.read(c / 'case.json')
+    assert refreshed['base']['revision'] == row['revision']
+    assert refreshed['claim']['claim_id'] == previous['claim']['claim_id']
+    assert next(c.glob('inputs-before-*/SOURCES.json')).read_bytes() == original
+    assert {p['id'] for p in radar_case.read(c / 'inputs/SOURCES.json')['sources']} == set(row['row']['advisory_ids'])
+    assert prepare('alias-a') == []
+    radar_case.prompt('pilot', c.name, 'auditor1', 'model-a')
+    row['row']['advisory_ids'].append('CVE-2025-23456')
+    assert prepare('alias-a') == []
+    assert radar_case.read(c / 'case.json')['advisory_ids'] == refreshed['advisory_ids']
+
+
+def test_next_new_preserves_the_open_case_and_frozen_population(env, tmp_path):
+    import radar_pass
+    fake, _ = env
+    ledger = tmp_path / 'snapshot'
+    ledger.write_text(''.join(json.dumps(item['row']) + '\n' for item in fake.rows.values()))
+    out = tmp_path / 'pass'
+    radar_pass.freeze(out, ledger, '2026-11-29T00:00:00Z', 1)
+    first = radar_pass.next_case(out, ledger, 'leader', fetch=False)
+    second = radar_pass.next_case(out, ledger, 'leader', fetch=False, new_only=True)
+    assert first['class_id'] != second['class_id']
+    assert radar_pass.next_case(out, ledger, 'leader', fetch=False) == first
+    done = radar_pass.next_case(out, ledger, 'leader', fetch=False, new_only=True)
+    assert done['next'] == 'No available unstarted case for this leader.'
+    assert done['by_state'] == {'PREPARED': 2} and done['reviewed_and_landed'] == 0
+    assert fake.calls.count('get') == 2

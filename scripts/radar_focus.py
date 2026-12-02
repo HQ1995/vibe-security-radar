@@ -140,7 +140,7 @@ def document_prompt(role, info, dimensions, direct):
     if role == 'factcheck':
         return head + ("Read the original documents independently. In basis name the strongest counterevidence or the missing primary source that could overturn the case. Return these facts without any earlier conclusion: " + ', '.join(KEYS)
                        + ", missing_fact, basis, evidence. advisory_aliases is a list of id/state objects. "
-                       f"Use verdict from {sorted(VERDICTS)}, disposition and alias states from {sorted(STATES)}, "
+                       f"advisory_disposition must equal the keyed alias's state. Record the issuer's duplicate rationale in withdrawal_review. Use verdict from {sorted(VERDICTS)}, disposition and alias states from {sorted(STATES)}, "
                        f"and marker states from {sorted(FIX_MARKER_STATES)}. "
                        "For EVIDENCE_GAP include missing_dimensions listing the unresolved research dimensions "
                        "(advisory, mechanism, bic, ai, fix, versions). Use null for missing edit IDs. "
