@@ -28,11 +28,12 @@ directory or absolute; every digest is the SHA-256 of the exact bytes.
 }
 ```
 
-This is a shape example, not an acceptable prewritten decision. Every differing dimension
-across the auditor records and final synthesis needs its own nonempty resolution.
+This is a shape example, not an acceptable prewritten decision. Every differing causal dimension across the auditor records and final synthesis needs its own
+nonempty resolution. In an attribution-first case, record an unresolved release or repair detail as a
+follow-up unless it changes the attribution. Older full dossiers also resolve historical differences.
 Generic `evidence` and `reasoning` differences belong to the `mechanism` review dimension;
 this requires an explanation of differing observations, not automatic contradiction.
-TP cases also need `bic`, `ai` and `fix` resolutions even when lanes agree; review signals require
+TP cases need `bic` and `ai` resolutions even when lanes agree; full dossiers also require `fix`; review signals require
 `residual`, and invalid input records require `input_quality`. The reducer explains
 whether each flag is substantive. Receipt files contain observations, commands/URLs,
 repository/object, time and exit results; each reasoning claim points to the relevant

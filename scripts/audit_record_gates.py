@@ -204,7 +204,11 @@ def check_record(record: dict) -> list[str]:
         )
 
     fix = record.get("fix_sha") or record.get("direct_fix_sha")
-    if not (isinstance(fix, str) and SHA40.match(fix)):
+    qualified_fix = (fix is None and record.get("fix_granularity") == "UNRESOLVED"
+                     and isinstance(record.get("fix_note"), str) and bool(record["fix_note"].strip())
+                     and isinstance(record.get("fix_ai_marker"), dict) and record["fix_ai_marker"].get("state") == "UNKNOWN"
+                     and not any(record.get(k) for k in ("fix_sha", "direct_fix_sha", "atomic_repair_sha", "fix_shas", "unpatched")))
+    if not qualified_fix and not (isinstance(fix, str) and SHA40.match(fix)):
         unpatched_record = record.get("unpatched")
         potential_fix = (
             (unpatched_record or {}).get("potential_fix")
@@ -220,7 +224,7 @@ def check_record(record: dict) -> list[str]:
         ):
             problems.append(
                 f"{cid}: closed {verdict} requires fix_sha, or an explicit "
-                "unpatched record with potential_fix approach+rationale"
+                "unpatched record with potential_fix approach+rationale, or a documented unresolved repair"
             )
     return problems
 

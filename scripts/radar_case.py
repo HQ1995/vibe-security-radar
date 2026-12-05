@@ -27,7 +27,7 @@ import ledger_store
 import radar_submission
 from audit_envelope import status_of_verdict
 from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, check_withdrawal_review, load_record
-from audit_reduction_gate import RESEARCH_CONTRACT, WORK_DIMENSIONS, check_delivery, check_research_work, digest
+from audit_reduction_gate import CAUSAL_DIMENSIONS, RESEARCH_CONTRACT, WORK_DIMENSIONS, check_delivery, check_research_work, digest
 from compare_slots import RESEARCH_FIELDS, research_differences_many
 
 REPO = Path(__file__).resolve().parents[1]
@@ -120,7 +120,7 @@ def ledger(case: Path, *args: str, structured: bool = True):
 def contract() -> dict:
     def git(*args):
         return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True).stdout.strip()
-    return {'version': CONTRACT_VERSION, 'withdrawal_review': True, 'case_dossier': True, 'commit': git('rev-parse', 'HEAD') or None,
+    return {'version': CONTRACT_VERSION, 'withdrawal_review': True, 'case_dossier': True, 'attribution_first': True, 'commit': git('rev-parse', 'HEAD') or None,
             'uncommitted_changes': bool(git('status', '--porcelain', '--', '.agents/skills', 'scripts'))}
 
 
@@ -410,10 +410,12 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
               'minutes': MINUTES.get(kind, 10), 'run': root.name, 'key': case.name, 'n': len(lanes),
               'lanes': '\n'.join(f'- {lane}: {case / lane}' for lane in lanes)}
     text = (ASSIGNMENTS / f'{kind}.md').read_text().format_map(values)
+    attribution_first = info.get('contract', {}).get('attribution_first', False)
+    reviewed_dimensions = [*CAUSAL_DIMENSIONS, 'residual'] if attribution_first else list(RESEARCH_FIELDS)
     if method and role == 'reviewer' and route.get('path') == 'direct':
         text = (f"Review {case / 'auditor1'} and your frozen independent answer in {case / 'factcheck'}. "
                 f"Recheck the primary sources against cause, impact, history, and AI role. "
-                f"Record reviewed_dimensions as {list(RESEARCH_FIELDS)} after examining each one. Return material errors. Write {case / 'reviewer/review.json'} under the review contract in "
+                f"Record reviewed_dimensions as {reviewed_dimensions} after examining each one. Return material errors. Write {case / 'reviewer/review.json'} under the review contract in "
                 f"{SKILLS / 'radar-lead/SKILL.md'}. Pin primary evidence. Use published documents only.")
     if method and role == 'adjudicator':
         text += (f"\nRead the frozen blind answer {case / 'factcheck/facts.json'} and routing reasons "
@@ -426,7 +428,7 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
                 "and change attribution. Use source evidence only. Do not run products, reproduce vulnerabilities "
                 "or develop payloads. Record missing evidence and stop on a refusal.\n\n" + text)
     if method and host == 'magpie-documents':
-        text = radar_focus.document_prompt(role, info, RESEARCH_FIELDS, route.get('path') == 'direct')
+        text = radar_focus.document_prompt(role, info, reviewed_dimensions, route.get('path') == 'direct')
         record_rules = (SKILLS / 'radar-audit/references/record.md').read_text()
         verdict_rules = record_rules.split('\n## Verdict rules\n', 1)[1].split('\n## ', 1)[0]
         text += '\n\n## Verdict rules\n' + verdict_rules.strip() + '\n'
@@ -438,10 +440,18 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
     if role == 'adjudicator':
         records = {lane: read(case / lane / 'record.json') for lane in lanes}
         differences = {dim: list(fields) for dim, fields in research_differences_many(records).items()}
+        if attribution_first:
+            differences = {dim: fields for dim, fields in differences.items() if dim in reviewed_dimensions}
         text += (f"\nSealed auditor differences by resolution dimension: {json.dumps(differences)}. "
                  "Explain each listed dimension in decision.resolutions, plus any dimension where your final record differs. "
-                 f"After checking each one, record exactly {json.dumps(list(RESEARCH_FIELDS))} in decision.reviewed_dimensions. "
+                 f"After checking each one, record {json.dumps(reviewed_dimensions)} in decision.reviewed_dimensions. "
                  "An input_quality finding belongs only in decision.resolutions.")
+    if attribution_first:
+        text += ("\nDecide whether AI-assisted implementation materially introduced or exposed the reported flaw. "
+                 "A parent comparison, source and advisory can establish this without a reporter naming a line or a real-world incident. "
+                 "Research fix or release history only when it could change causal attribution. Put such a question in the relevant causal "
+                 "dimension. Otherwise omit unestablished fix and version research, and retain available history as context. "
+                 "A closed attribution with unknown repair may use fix_granularity UNRESOLVED, an explicit fix_note and UNKNOWN fix_ai_marker.\n")
     if method and role in ('adjudicator', 'reviewer'):
         versions = [int(m[1]) for directory in case.glob('reviewer-v*')
                     if (m := re.fullmatch(r'reviewer-v(\d+)', directory.name))]
@@ -571,7 +581,8 @@ def lint(directory: Path, class_id: str) -> list[str]:
         problems.append(f'{directory.name}: render the single-draft submission first')
     if submitted.exists():
         try:
-            outputs = radar_submission.documents(read(submitted), directory.name == 'adjudicator')
+            outputs = radar_submission.documents(read(submitted), directory.name == 'adjudicator',
+                                                 attribution_first=info.get('contract', {}).get('attribution_first', False))
             problems.extend(f'{directory.name}: {name} differs from submitted draft' for name, body in outputs.items()
                             if not (directory / name).is_file() or (directory / name).read_bytes() != body.encode())
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -601,7 +612,7 @@ def lint_findings(directory, class_id, record, research, contract_info):
         else:
             checked_hashes.add(item['sha256'])
 
-    errors, _, _, _ = check_research_work(work, class_id, receipt)
+    errors, _, _, _ = check_research_work(work, class_id, receipt, attribution_first=contract_info.get('attribution_first', False))
     if contract_info.get('case_dossier'):
         if not isinstance(record.get('case_summary'), str) or not record['case_summary'].strip():
             problems.append(f'{directory.name}: case_summary must explain the supported claim and AI roles')
@@ -784,7 +795,7 @@ def decisions(case: Path, info: dict) -> dict:
               'comparison': REPO / 'scripts' / 'compare_slots.py',
               'reduction_gate': REPO / 'scripts' / 'audit_reduction_gate.py'}
     return {'reduction': {'reducer': f"{info['run']}-{info['key']}-adjudicator", 'auditors': lanes_of(info),
-                          'research_contract': RESEARCH_CONTRACT,
+                          'research_contract': RESEARCH_CONTRACT, 'attribution_first': info.get('contract', {}).get('attribution_first', False),
                           'pins': {name: {'path': str(p), 'sha256': digest(p)} for name, p in pinned.items()},
                           'cases': {info['class_id']: entry}}}
 
@@ -794,9 +805,14 @@ def outcome(result: dict, class_id: str, *, require_frontier=False) -> str | Non
         return 'ACCEPTED'
     if result['research_status'] == {'BLOCKED': 1} and result['problems'] == [f'{class_id}: research remains BLOCKED']:
         work = result.get('research_work') or {}
-        if require_frontier and (not work.get('checked') or work.get('worklist') or not work.get('evidence_boundaries')
-                                 or work.get('dimension_counts', {}).get('COMPLETE') != len(WORK_DIMENSIONS)):
-            return None
+        if require_frontier:
+            required = CAUSAL_DIMENSIONS if work.get('attribution_first') else WORK_DIMENSIONS
+            pending = work.get('worklist', [])
+            boundaries = work.get('evidence_boundaries', [])
+            if (not work.get('checked') or any(item['dimension'] in required for item in pending)
+                    or not any(item['dimension'] in required for item in boundaries)
+                    or work.get('dimension_counts', {}).get('COMPLETE', 0) < len(required)):
+                return None
         return 'BLOCKED'
     return None
 
@@ -922,7 +938,11 @@ def review_of(case: Path, review: dict | None = None) -> dict:
     if mismatches:
         raise ValueError('reviewer evidence must be pinned to sealed files or reviewer receipts. Check ' + ', '.join(mismatches))
     if review['decision'] == 'ACCEPT' and direct_review(case):
-        if set(review.get('reviewed_dimensions', [])) != set(RESEARCH_FIELDS):
+        required = set(RESEARCH_FIELDS)
+        if read(case / 'case.json').get('contract', {}).get('attribution_first'):
+            required = set(CAUSAL_DIMENSIONS) | {'residual'}
+        covered = set(review.get('reviewed_dimensions', []))
+        if not required <= covered <= set(RESEARCH_FIELDS):
             raise ValueError('direct reviewer must independently check and name all research dimensions')
     if review['decision'] == 'ACCEPT':
         sources = set(reviewer_receipts)

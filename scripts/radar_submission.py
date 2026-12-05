@@ -4,14 +4,14 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from audit_record_gates import load_record
-from audit_reduction_gate import RESEARCH_CONTRACT, WORK_DIMENSIONS
+from audit_reduction_gate import CAUSAL_DIMENSIONS, RESEARCH_CONTRACT, WORK_DIMENSIONS
 
 
 def encoded(obj):
     return json.dumps(obj, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
 
-def documents(draft, adjudicator):
+def documents(draft, adjudicator, *, attribution_first=False):
     fields = {"record", "research"} | ({"decision"} if adjudicator else set())
     if draft.get("contract") == RESEARCH_CONTRACT:
         draft = {k: v for k, v in draft.items() if k != "contract"}
@@ -26,7 +26,8 @@ def documents(draft, adjudicator):
                 or work["contract"] != RESEARCH_CONTRACT or not isinstance(work["research"], dict)):
             raise ValueError("research sidecar does not match the submitted record")
         work = work["research"]
-    missing = [dim for dim in WORK_DIMENSIONS if not isinstance(work.get(dim), dict) or "evidence" not in work[dim]]
+    required = set(CAUSAL_DIMENSIONS if attribution_first else WORK_DIMENSIONS) | work.keys()
+    missing = sorted(dim for dim in required if not isinstance(work.get(dim), dict) or "evidence" not in work[dim])
     if missing:
         raise ValueError("provide finding-level evidence pins for research dimensions: " + ", ".join(missing))
     summary = [f"{record['class_id']} — {record['verdict']}"]
@@ -45,6 +46,8 @@ def documents(draft, adjudicator):
             if not findings:
                 findings.append(work["mechanism"]["finding"])
         for dim in dimensions:
+            if dim not in work:
+                continue
             entry = work[dim]
             report.append(f"**{dim}** ({entry['evidence_grade']}, {entry['work_state']})")
             report.append(entry["finding"])
@@ -110,10 +113,12 @@ def render(directory: Path, draft_path: Path):
         raise ValueError("edit the draft in the role's scratch directory")
     raw = draft_path.read_bytes()
     draft = load_record(raw.decode())
-    outputs = documents(draft, role == "adjudicator")
+    attribution_first = info.get("contract", {}).get("attribution_first", False)
+    outputs = documents(draft, role == "adjudicator", attribution_first=attribution_first)
     if draft["record"]["class_id"] != info["class_id"]:
         raise ValueError("draft belongs to another case")
-    previous = documents(load_record(archive.read_text()), role == "adjudicator") if archive.exists() else {}
+    previous = documents(load_record(archive.read_text()), role == "adjudicator",
+                         attribution_first=attribution_first) if archive.exists() else {}
     for name, content in outputs.items():
         path = directory / name
         if path.is_symlink() or (path.exists() and path.read_bytes() not in

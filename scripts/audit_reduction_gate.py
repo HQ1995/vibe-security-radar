@@ -15,6 +15,7 @@ PIN_ROLES = ('manifest', 'audit_protocol', 'reducer_protocol', 'schema', 'brief'
              'record_gate', 'comparison', 'reduction_gate')
 RESEARCH_CONTRACT = 'causal-work-v1'
 WORK_DIMENSIONS = tuple(name for name in RESEARCH_FIELDS if name != 'residual')
+CAUSAL_DIMENSIONS = ('advisory', 'mechanism', 'bic', 'ai')
 TERMINAL_ROUTES = {'ANSWERED', 'UNAVAILABLE', 'EXHAUSTED', 'PROHIBITED'}
 
 
@@ -22,13 +23,14 @@ def text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def check_research_work(research, label, receipt):
+def check_research_work(research, label, receipt, *, attribution_first=False):
     problems, worklist, boundaries = [], [], []
     counts = collections.Counter()
     if not isinstance(research, dict):
         return [f'{label}: research needs an object'], counts, worklist, boundaries
-    if set(research) != set(WORK_DIMENSIONS):
-        problems.append(f'{label}: research needs exactly {list(WORK_DIMENSIONS)}')
+    required = CAUSAL_DIMENSIONS if attribution_first else WORK_DIMENSIONS
+    if not set(required) <= research.keys() or research.keys() - set(WORK_DIMENSIONS):
+        problems.append(f'{label}: research needs {list(required)} and recognized dimensions')
 
     def evidence(value, where):
         if not isinstance(value, list) or not value:
@@ -183,6 +185,7 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
     if not isinstance(cases, dict):
         raise ValueError('decisions need a cases object keyed by class_id')
     contract = index.get('research_contract')
+    attribution_first = index.get('attribution_first') is True and contract == RESEARCH_CONTRACT
     if contract == RESEARCH_CONTRACT and any(
         key in document or key in index for key in ('dispatch', 'allocation')
     ):
@@ -208,14 +211,16 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
         if contract == RESEARCH_CONTRACT:
             before = len(problems)
             errors, dimension_counts, pending, limited = check_research_work(
-                decision.get('research') if isinstance(decision, dict) else None, cid, receipt)
+                decision.get('research') if isinstance(decision, dict) else None, cid, receipt,
+                attribution_first=attribution_first)
             problems.extend(errors)
             work_counts.update(dimension_counts)
             worklist.extend({'class_id': cid, **item} for item in pending)
             boundaries.extend({'class_id': cid, 'dimension': name} for name in limited)
             if len(problems) != before:
                 unassessed_work.append(cid)
-            if isinstance(decision, dict) and decision.get('status') == 'ACCEPTED' and pending:
+            if isinstance(decision, dict) and decision.get('status') == 'ACCEPTED' and any(
+                    not attribution_first or item['dimension'] in CAUSAL_DIMENSIONS for item in pending):
                 problems.append(f'{cid}: ACCEPTED contradicts unfinished research')
         if not isinstance(decision, dict) or any(cid not in records for records, _ in snapshots.values()):
             counts['PENDING'] += 1
@@ -249,12 +254,16 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
         if not text(decision.get('basis')):
             problems.append(f'{cid}: needs the reducer\'s whole-chain acceptance basis')
         reviewed = decision.get('reviewed_dimensions')
-        if not isinstance(reviewed, list) or set(map(str, reviewed)) != set(RESEARCH_FIELDS):
+        required_review = set(CAUSAL_DIMENSIONS) | {'residual'} if attribution_first else set(RESEARCH_FIELDS)
+        if (not isinstance(reviewed, list) or not required_review <= set(map(str, reviewed))
+                or set(map(str, reviewed)) - set(RESEARCH_FIELDS)):
             problems.append(f'{cid}: explicitly review every research dimension')
         required = set(research_differences_many({**inputs, 'accepted': final}))
         all_records = [*inputs.values(), final]
         if any(text(r.get('verdict')) and r['verdict'] in AI_VERDICTS for r in all_records):
             required.update(('bic', 'ai', 'fix'))
+        if attribution_first:
+            required.difference_update(('fix', 'versions'))
         if any(review_signals(r) for r in all_records):
             required.add('residual')
         if any(check_record(r) + check_record_strict(r) for r in inputs.values()):
@@ -303,7 +312,7 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
             problems.append(str(exc))
     return {'cases': len(expected), 'auditors': list(paths), 'research_status': dict(counts),
             'research_work': {'contract': contract, 'checked': contract == RESEARCH_CONTRACT,
-                              'dimension_counts': dict(work_counts),
+                              'attribution_first': attribution_first, 'dimension_counts': dict(work_counts),
                               'worklist': worklist, 'evidence_boundaries': boundaries,
                               'unassessed_cases': unassessed_work,
                               'scope': 'declared work only; route discovery and causal truth require review'},

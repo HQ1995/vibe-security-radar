@@ -55,6 +55,9 @@ route; a non-BOUND conclusion also needs a nonempty `missing_fact` and route his
 Evaluate each dimension against its own question. An unknown introducing change can leave
 `bic` and `ai` open while the issuer, repair and release records settle other dimensions.
 When a missing fact also affects another dimension, explain which finding would change.
+In an attribution-first case the required sections are advisory, mechanism, bic and ai. A repair
+or release question that could overturn attribution belongs in the relevant required section.
+Other fix and version entries are optional. Retain any observed evidence or open follow-up there.
 Completion is the researcher's claim about the recorded questions and evidence available
 at that point, not proof that every possible source was discovered. Omitted or invalid
 research objects are unassessed, never zero outstanding work.

@@ -120,7 +120,11 @@ Check a parent, landing, release, carrier, PR or package claim by rerunning the 
 `radar-audit/scripts/radar_git.py` query with receipts in your scratch, not by reconstructing
 it by hand.
 
-RETURN only for a defect that changes what lands: the verdict; the introducing, exposing or
+For attribution-first cases, check the advisory identity, the behavior, the authoring change and
+AI's material contribution. Record available release and repair details. Ask for further history
+when it could change one of those findings. Carry other history questions into follow-ups.
+
+For earlier full dossiers, RETURN only for a defect that changes what lands: the verdict; the introducing, exposing or
 repairing commit; the AI marker binding; the affected or fixed release boundary; or a researched
 blocker that is really an execution failure. Everything else the review finds (a history detail,
 a stale sentence, a missing cross-reference between the four files, a fuller route or permission

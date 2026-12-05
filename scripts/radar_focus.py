@@ -6,7 +6,7 @@ import re
 from audit_envelope import has_prose
 
 from audit_record_gates import DISCLOSURE_STATES, FIX_MARKER_STATES, IDENTITY_CLASSES, check_marker_evidence, check_record, check_record_strict, load_record, review_signals
-from audit_reduction_gate import digest, check_research_work
+from audit_reduction_gate import CAUSAL_DIMENSIONS, digest, check_research_work
 from compare_slots import RESEARCH_FIELDS
 
 KEYS = ('class_id', 'verdict', 'advisory_disposition', 'advisory_aliases', 'introducer_sha',
@@ -92,14 +92,20 @@ def route(case, info, record, work, facts):
         raise ValueError('invalid primary record: ' + '; '.join(problems))
     def receipt(pin, _label):
         source_receipt(case, 'auditor1', pin)
-    problems, counts, _, boundaries = check_research_work(work, info['class_id'], receipt)
+    attribution_first = info.get('contract', {}).get('attribution_first', False)
+    problems, _, worklist, boundaries = check_research_work(work, info['class_id'], receipt, attribution_first=attribution_first)
+    unfinished = [item['dimension'] for item in worklist]
+    if attribution_first:
+        unfinished = [dim for dim in unfinished if dim in CAUSAL_DIMENSIONS]
+        boundaries = [dim for dim in boundaries if dim in CAUSAL_DIMENSIONS]
     if problems:
         raise ValueError('invalid research: ' + '; '.join(problems))
     primary = {**record, 'advisory_aliases': aliases(record['advisory_aliases'])}
     for key in ('ai_marker', 'fix_ai_marker'):
         primary[key + '_state'] = (record.get(key) or {}).get('state', 'UNKNOWN')
     blind = {**facts, 'advisory_aliases': aliases(facts['advisory_aliases'])}
-    reasons = [key for key in KEYS if primary.get(key) != blind[key]]
+    reasons = [key for key in KEYS if primary.get(key) != blind[key]
+               and not (attribution_first and key in ('fix_sha', 'fix_ai_marker_state'))]
     details = {k: record[k] for k in DETAIL_FIELDS if record.get(k)}
     blind_details = dict(facts.get('details') or {})
     withdrawals = {alias: {'assessment': item['assessment'], 'replaced_by': sorted(i.upper() for i in item['replaced_by'])}
@@ -108,6 +114,8 @@ def route(case, info, record, work, facts):
         reasons.append('withdrawal rationale or replacement')
     details, blind_details = comparable_details(details), comparable_details(blind_details)
     for key in sorted(details.keys() | blind_details.keys()):
+        if attribution_first and key in (*RESEARCH_FIELDS['versions'], 'minimum_fix_set'):
+            continue
         if key not in details:
             reasons.append(f'{key} only in blind facts')
         elif key not in blind_details:
@@ -115,9 +123,14 @@ def route(case, info, record, work, facts):
         elif details[key] != blind_details[key]:
             reasons.append(f'{key} differs')
     dossier = info.get('contract', {}).get('case_dossier')
-    if dossier and counts.get('UNFINISHED'):
-        return {'path': 'sources', 'reasons': [d for d, item in work.items() if item['work_state'] == 'UNFINISHED']}
+    if dossier and unfinished:
+        return {'path': 'sources', 'reasons': unfinished}
     gap_dimensions = facts.get('missing_dimensions')
+    blind_gap = facts['missing_fact'] is not None
+    if attribution_first and isinstance(gap_dimensions, list) and gap_dimensions:
+        blind_gap = blind_gap and any(dim in CAUSAL_DIMENSIONS for dim in gap_dimensions)
+    if attribution_first and isinstance(gap_dimensions, list):
+        gap_dimensions = [dim for dim in gap_dimensions if dim in CAUSAL_DIMENSIONS]
     agreed_gap = (dossier and record['verdict'] == blind['verdict'] == 'EVIDENCE_GAP'
                   and bool(boundaries) and isinstance(facts['missing_fact'], str) and bool(facts['missing_fact'].strip())
                   and isinstance(gap_dimensions, list) and all(isinstance(d, str) for d in gap_dimensions)
@@ -126,7 +139,7 @@ def route(case, info, record, work, facts):
         reasons.append('positive or unresolved causal attribution')
     if review_signals(record):
         reasons.append('material residual or attribution signal')
-    if not agreed_gap and (counts.get('UNFINISHED') or boundaries or facts['missing_fact'] is not None):
+    if not agreed_gap and (unfinished or boundaries or blind_gap):
         reasons.append('unresolved decisive evidence')
     if any(blind['advisory_aliases'].get(a.upper(), 'UNKNOWN') == 'UNKNOWN' for a in info['advisory_ids']):
         reasons.append('unverified advisory identity')
@@ -177,10 +190,12 @@ def document_prompt(role, info, dimensions, direct):
                        "For disputed AI attribution, identify the source that ties the marker to the causal change. "
                        "For EVIDENCE_GAP, identify the missing fact in both readings and check the sources tried. "
                        f"The dimensions are {', '.join(dimensions)}. For RETURN identify the decisive correction.")
+    work_fields = ('advisory, mechanism, bic and ai; include fix and versions when established'
+                   if info['contract'].get('attribution_first') else 'advisory, mechanism, bic, ai, fix and versions')
     keys = 'record, research and decision' if role == 'adjudicator' else 'record and research'
     result = (head + f"Return {keys} as sibling keys of a single JSON object. Put class_id and "
               f"advisory_ids={info['advisory_ids']} inside record. Protocol version "
-              f"{info['contract']['version']}. research contains advisory, mechanism, bic, ai, fix and versions "
+              f"{info['contract']['version']}. research contains {work_fields} "
               "as direct keys. Each contains finding, evidence_grade, work_state, missing_fact, routes, "
               "next_permitted_route and evidence. Put each finding's path/sha256 pins directly in its "
               "research dimension even when the same source is also cited in a route or a resolution. "

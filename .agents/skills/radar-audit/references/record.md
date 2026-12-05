@@ -111,7 +111,7 @@ How the causal fields read:
 - `fix_granularity`: `ATOMIC` (the fix object is the repair),
   `CARRIER_BUNDLE` (carrier-shaped; `atomic_repair_sha` names the repair,
   `fix_shas` the other landings of the same repair), `UNRESOLVED` (a fix object
-  exists but cannot be read), or `NO_FIX_OBJECT` (the record substantiates an
+  is unverified; record the limit in `fix_note` and use `UNKNOWN` for repair AI), or `NO_FIX_OBJECT` (the record substantiates an
   unpatched state, so no fix object is there to decompose).
 - `residual_triage`: `{"decision": "NOT-RESIDUAL", "basis": "..."}` when the
   record's own evidence names a residual surface as a version range below the
@@ -183,6 +183,13 @@ Put channel-specific boundaries, such as a later package publication, in `versio
 The blind checker uses the same field names in `details`.
 
 ## Verdict rules
+
+Decide whether an AI-assisted implementation materially contributed to the reported vulnerability.
+Compare the changed behavior to its parent and bind the AI evidence to that implementation.
+Source evidence can establish a conditional vulnerability without a report of an actual incident or
+the reporter naming the exact line. Record a separate later exposing contribution as `AI_CODE_FLAWED`.
+Use dates, complete version ranges and repair history when they clarify this causal question.
+An unknown publication boundary alone cannot change an established attribution.
 
 - `AI_ROOT_CAUSE` — the vulnerable behavior first enters the tree in an AI-attributed change.
 - `AI_CODE_FLAWED` — the origin is human (or non-AI) and the AI-attributed change is itself

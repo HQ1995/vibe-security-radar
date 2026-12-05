@@ -322,6 +322,10 @@ def test_a_researched_blocker_lands_as_blocked(env):
         'id': 'release', 'question': question, 'source': 'Maintainer release', 'evidence_type': 'announcement',
         'status': 'UNAVAILABLE', 'observation': 'The maintainer confirms that the object is private.', 'evidence': fix['evidence']}])
     radar_case.write(sidecar, work)
+    assert not radar_case.check('pilot', '001', dry_run=True)['ready']
+    # In this fixture the missing fix is the only source identifying the causal author.
+    work['research']['ai'] = {**fix, 'missing_fact': 'Who wrote the causal change identified by this repair?'}
+    radar_case.write(sidecar, work)
     assert radar_case.check('pilot', '001', dry_run=True)['outcome'] == 'BLOCKED'
     assert radar_case.check('pilot', '001')['research'] == 'BLOCKED'
     review(case)
@@ -658,7 +662,7 @@ def test_adjudicator_sees_which_sealed_fields_disagree(env, tmp_path):
     assert radar_case.seal('focus', '001')['phase'] == 'SEALED'
     assignment = radar_case.prompt('focus', '001', 'adjudicator', 'model-strong', host='magpie-documents')
     assert 'Sealed auditor differences by resolution dimension: {"advisory": ["verdict"]}' in assignment
-    assert f'{json.dumps(list(RESEARCH_FIELDS))} in decision.reviewed_dimensions' in assignment
+    assert f'{json.dumps([*radar_case.CAUSAL_DIMENSIONS, "residual"])} in decision.reviewed_dimensions' in assignment
     assert 'input_quality finding belongs only in decision.resolutions' in assignment
 
 
@@ -756,6 +760,9 @@ def test_focused_negatives_have_a_repeatable_full_audit_sample(env, tmp_path):
     assert radar_case.radar_focus.route(c, info, value, work, facts) == result
     value.update(fixed_release='2.0', affected_versions=['1.0'])
     facts.setdefault('details', {}).update(fixed_release='2.1', fixed_versions=['2.1'])
+    assert radar_case.radar_focus.route(c, info, value, work, facts) == result
+    # Historical dossiers still route these differences to the full second report.
+    del info['contract']['attribution_first']
     result = radar_case.radar_focus.route(c, info, value, work, facts)
     assert result == {'path': 'expanded', 'reasons': ['affected_versions only in primary record',
                       'fixed_release differs', 'fixed_versions only in blind facts']}
@@ -1420,3 +1427,47 @@ def test_next_picks_up_new_aliases_and_keeps_assigned_packets(env, tmp_path):
     assert radar_pass.next_case(out, ledger, 'leader', fetch=False)['phase'] == 'NEEDS_RECHECK'
     assert (directory / 'case.json').read_bytes() == frozen
     assert radar_pass.progress(out, ledger)['by_state'] == {'NEEDS_RECHECK': 1}
+
+
+def test_causal_landing_with_open_version_history(env, tmp_path):
+    value = blocked('alias-a')
+    value.update(verdict='AI_ROOT_CAUSE', case_summary='AI coauthored the change introducing the flaw.',
+                 ai_on_bic=True, ai_marker={'state': 'PRESENT', 'sha': value['introducer_sha'],
+                 'quote': 'Co-authored-by: Claude <noreply@anthropic.com>'},
+                 fix_sha=None, fix_granularity='UNRESOLVED', fix_note='Repair history is outside this attribution.',
+                 fix_ai_marker={'state': 'UNKNOWN'}, bic_minimality='ATOMIC')
+    c, pin = focused_pair(tmp_path, value=value)
+    draft = radar_case.read(c / 'auditor1/submission.json')
+    work = draft['research']
+    del work['fix']
+    work['versions'].update(work_state='UNFINISHED', evidence_grade='UNRESOLVED',
+        missing_fact='First packaged version', next_permitted_route='registry',
+        routes=[{'id': 'registry', 'question': 'Which package first shipped?', 'source': 'Registry archive',
+                 'evidence_type': 'publication record', 'status': 'PENDING'}])
+    radar_case.write(c / 'scratch/auditor1/submission.json', draft)
+    radar_case.radar_submission.render(c / 'auditor1', c / 'scratch/auditor1/submission.json')
+    state = radar_case.seal('focus', '001')
+    assert state['phase'] == 'EXPANDED', state
+    radar_case.prompt('focus', '001', 'auditor2', 'model-b')
+    path = c / 'scratch/auditor2/submission.json'
+    radar_case.write(path, draft)
+    radar_case.radar_submission.render(c / 'auditor2', path)
+    assert radar_case.seal('focus', '001')['phase'] == 'SEALED'
+    radar_case.prompt('focus', '001', 'adjudicator', 'model-strong')
+    facts = c / 'factcheck/facts.json'
+    resolution = {'claims': {'auditor1': 'Bound to the authoring change.', 'auditor2': 'Agrees with the parent comparison.'},
+                  'observation': 'The introducing commit is credited.', 'reasoning': 'The parent lacks the behavior.',
+                  'conclusion': 'The credited change introduced the flaw.', 'evidence': [pin]}
+    path = c / 'scratch/adjudicator/submission.json'
+    radar_case.write(path, {**draft, 'decision': {'status': 'ACCEPTED', 'basis': value['case_summary'],
+        'reviewed_dimensions': [*radar_case.CAUSAL_DIMENSIONS, 'residual'],
+        'resolutions': {k: resolution for k in ('bic', 'ai', 'residual', 'input_quality')},
+        'evidence': [pin, {'path': str(facts), 'sha256': digest(facts)}], 'next_question': None}})
+    radar_case.radar_submission.render(c / 'adjudicator', path)
+    gate = radar_case.check('focus', '001', dry_run=True)
+    assert gate['outcome'] == 'ACCEPTED', gate
+    assert radar_case.check('focus', '001')['phase'] == 'CHECKED'
+    radar_case.prompt('focus', '001', 'reviewer', 'model-strong')
+    radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': value['case_summary'],
+                                                 'evidence': [pin], 'follow_ups': ['Check first packaged version.']})
+    assert radar_case.land('focus')[0]['phase'] == 'LANDED'
