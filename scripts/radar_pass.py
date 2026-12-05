@@ -116,11 +116,47 @@ def review_state(directory, info, state, current):
     return "VERIFIED_BLOCKED" if blocked else "VERIFIED_AND_LANDED"
 
 
+def landed_successors():
+    by_base = defaultdict(list)
+    for patch in case.RESEARCH.glob("*/[0-9][0-9][0-9]/land/patch.jsonl"):
+        directory = patch.parent.parent
+        try:
+            if case.state_of(directory)["phase"] != "LANDED":
+                continue
+            info = case.read(directory / "case.json")
+            base = info["base"]
+            key = (info["class_id"], info["cutoff"], base["revision"], base["change_set_id"], base["row_sha256"])
+            by_base[key].append(directory)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    return by_base
+
+
+def successor_state(directory, info, state, current, by_base):
+    while True:
+        previous = case.read(directory / "land/patch.jsonl")["row"]
+        if review_state(directory, info, state, previous) not in {"VERIFIED_BLOCKED", "VERIFIED_AND_LANDED"}:
+            return "NEEDS_RECHECK"
+        if previous == current or reviewed_followup(directory, info, state, previous, current):
+            return "VERIFIED_BLOCKED" if state["status"] == "BLOCKED" else "VERIFIED_AND_LANDED"
+        key = (info["class_id"], info["cutoff"], state["revision"], state["change_set_id"],
+               ledger_store.sha256(ledger_store.raw_row(previous)))
+        matches = by_base.get(key, [])
+        if len(matches) != 1:
+            return "NEEDS_RECHECK"
+        directory = matches[0]
+        info, later = case.read(directory / "case.json"), case.state_of(directory)
+        if later["phase"] != "LANDED" or later["revision"] != state["revision"] + 1:
+            return "NEEDS_RECHECK"
+        state = later
+
+
 def pass_cases(out, ledger, current=None):
     meta = case.read(out / "pass.json")
     if current is None:
         current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
     seen = set()
+    successors = None
     for run, expected in meta["batches"].items():
         path = out / f"{run}.txt"
         if case.digest(path) != expected:
@@ -143,6 +179,10 @@ def pass_cases(out, ledger, current=None):
                 if phase == "LANDED" or (phase == "CHECKED" and (directory / "reviewer/review.json").exists()):
                     try:
                         phase = review_state(directory, info, state, current.get(cid))
+                        if phase == "NEEDS_RECHECK" and state["phase"] == "LANDED" and current.get(cid):
+                            if successors is None:
+                                successors = landed_successors()
+                            phase = successor_state(directory, info, state, current[cid], successors)
                     except (ValueError, TypeError, OSError, KeyError):
                         phase = "NEEDS_RECHECK"
                 elif phase in ("VERIFIED_AND_LANDED", "VERIFIED_BLOCKED", "REVIEW_ACCEPTED", "UNSTARTED"):

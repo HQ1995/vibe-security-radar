@@ -64,6 +64,8 @@ frozen manifest stem and cutoff for each batch. For a progress report or handoff
 `.venv/bin/python scripts/radar_pass.py status --verify-export`. With no directory it reads
 the active pass without claiming a case. Report the current canonical and terminal counts,
 the dated public catalog and its reviewed subset, and the reviews landed in the frozen pass.
+A later approved re-review at the same cutoff can replace a frozen case verdict. Status verifies its
+sealed review and the chain of ledger revisions, and counts that case once.
 Folded cases remain in the frozen count and are skipped on selection. List unresolved
 identifier mappings separately. A shared advisory can describe multiple vulnerabilities.
 Foreign claims remain on hold.

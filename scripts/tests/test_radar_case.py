@@ -1471,3 +1471,41 @@ def test_causal_landing_with_open_version_history(env, tmp_path):
     radar_case.write(c / 'reviewer/review.json', {'decision': 'ACCEPT', 'basis': value['case_summary'],
                                                  'evidence': [pin], 'follow_ups': ['Check first packaged version.']})
     assert radar_case.land('focus')[0]['phase'] == 'LANDED'
+
+
+def test_pass_counts_a_verified_successor_at_its_current_verdict(env, tmp_path):
+    import radar_pass
+    fake, prepare = env
+    prepare('alias-a')
+    first = checked('001', record('alias-a'))
+    review(first)
+    assert radar_case.land('pilot')[0]['phase'] == 'LANDED'
+    old_info, old_state = radar_case.read(first / 'case.json'), radar_case.state_of(first)
+
+    radar_case.prepare('revision', tmp_path / 'manifest.txt', 'leader', old_info['cutoff'], fetch=False, auditors=2)
+    second = radar_case.case_dir('revision', '001')
+    value = blocked('alias-a')
+    for lane, model in [('auditor1', 'model-a'), ('auditor2', 'model-b')]:
+        radar_case.prompt('revision', '001', lane, model)
+        deliver(second / lane, value)
+    radar_case.seal('revision', '001')
+    radar_case.prompt('revision', '001', 'adjudicator', 'model-strong')
+    adjudicate(second, value, status='BLOCKED', next_question='Who authored the change?')
+    path = second / 'adjudicator/research.json'
+    data = radar_case.read(path)
+    ai = data['research']['ai']
+    ai.update(evidence_grade='UNRESOLVED', missing_fact='Unknown author', routes=[{
+        'id': 'authorship', 'question': 'Who authored it?', 'source': 'Publisher history',
+        'evidence_type': 'commit', 'status': 'EXHAUSTED', 'observation': 'No recoverable member.',
+        'evidence': ai['evidence']}])
+    radar_case.write(path, data)
+    assert radar_case.check('revision', '001')['phase'] == 'CHECKED'
+    radar_case.prompt('revision', '001', 'reviewer', 'model-strong')
+    review(second)
+    assert radar_case.land('revision')[0]['phase'] == 'LANDED'
+    current = fake.rows['alias-a']['row']
+    assert radar_pass.successor_state(first, old_info, old_state, current, radar_pass.landed_successors()) == 'VERIFIED_BLOCKED'
+    info = radar_case.read(second / 'case.json')
+    info['base']['row_sha256'] = '0' * 64
+    radar_case.write(second / 'case.json', info)
+    assert radar_pass.successor_state(first, old_info, old_state, current, radar_pass.landed_successors()) == 'NEEDS_RECHECK'
