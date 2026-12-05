@@ -450,8 +450,11 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
         text += ("\nDecide whether AI-assisted implementation materially introduced or exposed the reported flaw. "
                  "A parent comparison, source and advisory can establish this without a reporter naming a line or a real-world incident. "
                  "Research fix or release history only when it could change causal attribution. Put such a question in the relevant causal "
-                 "dimension. Otherwise omit unestablished fix and version research, and retain available history as context. "
-                 "A closed attribution with unknown repair may use fix_granularity UNRESOLVED, an explicit fix_note and UNKNOWN fix_ai_marker.\n")
+                 "dimension. Otherwise omit unestablished fix and version research, and retain available history as context.\n")
+        if kind in ('auditor', 'adjudicator'):
+            text += "For an unknown repair, a closed record may use fix_granularity UNRESOLVED, a fix_note and UNKNOWN fix_ai_marker.\n"
+        elif role == 'factcheck':
+            text += f"Limit details to {list(radar_focus.DETAIL_FIELDS)} and withdrawal_review for a retired identifier.\n"
     if method and role in ('adjudicator', 'reviewer'):
         versions = [int(m[1]) for directory in case.glob('reviewer-v*')
                     if (m := re.fullmatch(r'reviewer-v(\d+)', directory.name))]
