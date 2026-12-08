@@ -41,12 +41,12 @@ function seriesColor(series: TrendSeries, index: number): string {
     : SERIES_COLORS[index % SERIES_COLORS.length];
 }
 
-interface AxisLabel {
+export interface AxisLabel {
   readonly month: string;
   readonly year: string | null;
 }
 
-function niceTicks(max: number): number[] {
+export function niceTicks(max: number): number[] {
   const raw = Math.max(1, max) / 4;
   const power = 10 ** Math.floor(Math.log10(raw));
   const step = Math.max(
@@ -59,7 +59,7 @@ function niceTicks(max: number): number[] {
   return ticks;
 }
 
-function axisLabels(data: readonly ResearchMonth[]): (AxisLabel | null)[] {
+export function axisLabels(data: readonly ResearchMonth[]): (AxisLabel | null)[] {
   const interval = data.length <= 24 ? 3 : data.length <= 60 ? 6 : 12;
   const starts = data.map(
     (entry) => (Number(entry.month.slice(5, 7)) - 1) % interval === 0,

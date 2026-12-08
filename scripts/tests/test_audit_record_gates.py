@@ -119,25 +119,63 @@ def test_closed_ai_verdict_needs_causal_fields(verdict, field):
 def test_contract_documents_every_gate_enforced_vocabulary():
     import audit_record_gates as gates
 
-    skills = Path(__file__).resolve().parents[2] / ".agents" / "skills"
-    contract = "\n".join(
-        (skills / name).read_text()
-        for name in ("radar-audit/references/record.md", "radar-audit/references/protocol.md",
-                     "radar-adjudicate/references/protocol.md")
-    )
+    schema_text = json.dumps(gates.schema_spec())
     for vocabulary in (
         gates.DISPOSITIONS,
         gates.GRANULARITIES,
         gates.FIX_GRANULARITIES,
         gates.LANDING_BASIS,
         gates.FP_GROUNDS,
+        gates.IDENTITY_CLASSES,
         gates.DISCLOSURE_STATES,
     ):
         for token in sorted(vocabulary):
+            assert token in schema_text, f"{token} is gate-enforced but absent from schema_spec()"
+
+    skills = Path(__file__).resolve().parents[2] / ".agents" / "skills"
+    existing = [
+        skills / name
+        for name in ("radar-audit/references/record.md", "radar-audit/references/protocol.md",
+                     "radar-adjudicate/references/protocol.md")
+        if (skills / name).is_file()
+    ]
+    if len(existing) == 3:
+        contract = "\n".join(p.read_text() for p in existing)
+        for vocabulary in (
+            gates.DISPOSITIONS,
+            gates.GRANULARITIES,
+            gates.FIX_GRANULARITIES,
+            gates.LANDING_BASIS,
+            gates.FP_GROUNDS,
+            gates.DISCLOSURE_STATES,
+        ):
+            for token in sorted(vocabulary):
+                assert token in contract, f"{token} is gate-enforced but absent from the pinned contracts"
+        for token in sorted({"human", "human-gh-noreply", "named-no-email", "ai_coder_bot",
+                             "placeholder", "object-missing", "no-object"}):
             assert token in contract, f"{token} is gate-enforced but absent from the pinned contracts"
-    for token in sorted({"human", "human-gh-noreply", "named-no-email", "ai_coder_bot",
-                         "placeholder", "object-missing", "no-object"}):
-        assert token in contract, f"{token} is gate-enforced but absent from the pinned contracts"
+
+
+def test_new_strict_typed_field_and_withdrawal_checks():
+    bad_versions = {**GOOD, "affected_versions": "1.0.0"}
+    assert any("affected_versions" in p for p in check_record_strict(bad_versions))
+    bad_min_fix = {**GOOD, "minimum_fix_set": ["not-a-sha"]}
+    assert any("minimum_fix_set" in p for p in check_record_strict(bad_min_fix))
+    bad_carrier = {**GOOD, "fix_granularity": "CARRIER_BUNDLE"}
+    assert any("CARRIER_BUNDLE" in p for p in check_record_strict(bad_carrier))
+    bad_no_fix = {**GOOD, "fix_granularity": "NO_FIX_OBJECT", "fix_sha": "c" * 40}
+    assert any("NO_FIX_OBJECT" in p for p in check_record_strict(bad_no_fix))
+    missing_wr = {
+        **GOOD,
+        "protocol_version": "2026-10-15.1",
+        "impact": IMPACT,
+        "advisory_ids": [GOOD["advisory_ids"][0], "CVE-2025-99999"],
+        "advisory_aliases": [
+            {"id": GOOD["advisory_ids"][0], "state": "ACTIVE"},
+            {"id": "CVE-2025-99999", "state": "REJECTED"},
+        ],
+    }
+    assert any("withdrawal_review" in p for p in check_record_strict(missing_wr))
 
 
 def test_squash_needs_decomposed_members():

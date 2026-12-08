@@ -3,6 +3,7 @@ import argparse
 import fcntl
 from collections import Counter, defaultdict
 from datetime import datetime
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,21 @@ import radar_case as case
 import ledger_store
 
 PUBLIC_DATA = case.REPO / "web/src/generated/research-data.json"
+_LEDGER_MAP_CACHE: tuple[tuple, dict[str, dict]] | None = None
+
+
+def _load_ledger_map(ledger: Path) -> dict[str, dict]:
+    """Cache parsed ledger.jsonl map keyed by inode/mtime/size (with exact digest for small test files)."""
+    global _LEDGER_MAP_CACHE
+    p = Path(ledger)
+    st = p.stat()
+    small_sig = hashlib.sha256(p.read_bytes()).hexdigest() if st.st_size <= 65536 else None
+    key = (str(p.resolve()), st.st_ino, st.st_mtime_ns, st.st_size, small_sig)
+    if _LEDGER_MAP_CACHE is not None and _LEDGER_MAP_CACHE[0] == key:
+        return _LEDGER_MAP_CACHE[1]
+    loaded = {row["class_id"]: row for _, row in ledger_store.read_jsonl(p)}
+    _LEDGER_MAP_CACHE = (key, loaded)
+    return loaded
 
 
 def freeze(out, ledger, cutoff, batch_size):
@@ -154,7 +170,7 @@ def successor_state(directory, info, state, current, by_base):
 def pass_cases(out, ledger, current=None):
     meta = case.read(out / "pass.json")
     if current is None:
-        current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
+        current = _load_ledger_map(ledger)
     seen = set()
     successors = None
     for run, expected in meta["batches"].items():
@@ -258,7 +274,7 @@ def reconcile(current, public, phases):
 
 
 def progress(out, ledger):
-    current = {row["class_id"]: row for _, row in ledger_store.read_jsonl(ledger)}
+    current = _load_ledger_map(ledger)
     counts, verdicts = Counter(), Counter()
     phases = {}
     for _, cid, phase, _, row in pass_cases(out, ledger, current):
@@ -352,7 +368,7 @@ def next_case(out, ledger, leader, fetch=True, *, new_only=False):
             continue
         if (root / "run.json").is_file() and case.read(root / "run.json")["leader"] != leader:
             continue
-        names = {cid, *(v.casefold() for v in row["advisory_ids"])}
+        names = {cid.casefold(), *(v.casefold() for v in row["advisory_ids"])}
         if any(holder["claimed"] and holder["owner"] != leader and key.casefold() in names
                for (key, _), holder in occupancy.items()):
             continue

@@ -136,10 +136,43 @@ HUNK_HEADER_RE = re.compile(
 )
 AUDIT_IDENTIFIER_RE = re.compile(
     r"\balias-[a-z0-9]+\b|"
-    r"\b(?=[0-9a-f]{7,40}\b)(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b|"
+    r"\b[0-9a-f]{40}\b|"
+    r"\b(?=[0-9a-f]{7,39}\b)(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,39}\b|"
     r"\b(?:BIC|carrier|(?:AI|CAUSAL|EVIDENCE|PARTIALLY|UNANALYZED|NOT|FALSE)_[A-Z0-9_]+)\b",
     re.I,
 )
+READER_CHANGE_LABEL = "AI-assisted change"
+READER_FIX_LABEL = "AI-assisted fix"
+FORBIDDEN_READER_COPY_RE = re.compile(
+    r"\b(?:ai[- ]candidate|candidate[- ](?:change|commit|fix|hunk)|ai-assisted vulnerable code)\b",
+    re.I,
+)
+NON_CANONICAL_AI_LABEL_RE = re.compile(
+    r"\bai[- ]authored (?:change|fix)\b",
+    re.I,
+)
+ALLOWED_ALLOWLIST_KEYS = frozenset({"missing_release"})
+
+
+def reader_copy_errors(value: object, *, field: str = "copy", strict_labels: bool = True) -> list[str]:
+    """Validate public reader-facing prose without false positives on hex words or plain decimals."""
+    text = str(value or "").strip()
+    errors: list[str] = []
+    if not text:
+        return [f"{field}: missing reader prose"]
+    if CJK_RE.search(text):
+        errors.append(f"{field}: contains non-English (CJK) characters")
+    if not complete_prose(text):
+        errors.append(f"{field}: must be complete finished sentences without audit shorthand")
+    if INTERNAL_PROSE_RE.search(text) or AUDIT_IDENTIFIER_RE.search(text) or "PR #" in text:
+        errors.append(f"{field}: contains internal identifiers, commit SHAs, or PR numbers")
+    bad = FORBIDDEN_READER_COPY_RE.search(text) or (NON_CANONICAL_AI_LABEL_RE.search(text) if strict_labels else None)
+    if bad:
+        errors.append(
+            f"{field}: forbidden reader term {bad.group(0)!r}; "
+            f'use "{READER_CHANGE_LABEL}" or "{READER_FIX_LABEL}"'
+        )
+    return errors
 
 
 def load_json(path: Path) -> dict:
@@ -210,9 +243,13 @@ def has_audit_shorthand(value: object) -> bool:
 
 def complete_prose(value: object) -> bool:
     text = strip_markdown(value).strip()
-    if not text or "\n" in text:
+    if not text:
+        return False
+    if has_audit_shorthand(text):
+        return False
+    if "\n" in text:
         return True
-    return bool(SENTENCE_END_RE.search(text)) and not has_audit_shorthand(text)
+    return bool(SENTENCE_END_RE.search(text))
 
 
 def clip_sentence(value: object, limit: int) -> str:
@@ -279,6 +316,8 @@ def usable_hunk_annotation(value: object) -> str:
 
 def valid_unified_hunks(value: object) -> bool:
     seen_any = False
+    total_diff_lines = 0
+    expects_any_lines = False
     blocks = str(value or "").strip().split("@@ -")[1:]
     for block in blocks:
         body = "@@ -" + block
@@ -291,20 +330,36 @@ def valid_unified_hunks(value: object) -> bool:
             if line.startswith(" "):
                 old_count += 1
                 new_count += 1
+                total_diff_lines += 1
             elif line.startswith("-"):
                 old_count += 1
+                total_diff_lines += 1
             elif line.startswith("+"):
                 new_count += 1
+                total_diff_lines += 1
+            elif line == "" or line.startswith("\\ No newline"):
+                continue
+            else:
+                return False
         expected_old = int(header_match.group("old") or 1)
         expected_new = int(header_match.group("new") or 1)
+        if expected_old > 0 or expected_new > 0:
+            expects_any_lines = True
         if old_count > expected_old or new_count > expected_new:
             return False
     if seen_any:
-        return True
+        return total_diff_lines > 0 or not expects_any_lines
     body = str(value or "").strip()
-    return bool(body) and any(
-        line.startswith(("+", "-", " ")) for line in body.splitlines()
-    )
+    if not body:
+        return False
+    nonempty = [line for line in body.splitlines() if line]
+    if not nonempty or not all(line.startswith(("+", "-", " ")) for line in nonempty):
+        return False
+    if not any(line.startswith(("+", "-")) for line in nonempty):
+        return False
+    if len(nonempty) == 1 and nonempty[0].startswith("- ") and not re.search(r"[();{}[\]=<>]", nonempty[0]):
+        return False
+    return True
 
 
 def _diff_body(value: object) -> str:
@@ -926,6 +981,7 @@ def evaluate(
     publication_overrides: dict | None = None,
 ) -> tuple[list[str], list[str], dict]:
     allowlist = allowlist or {}
+    unexpected_allowlist_keys = sorted(set(allowlist) - ALLOWED_ALLOWLIST_KEYS)
     release_allow = {
         key.upper(): reason
         for key, reason in (allowlist.get("missing_release") or {}).items()
@@ -947,6 +1003,14 @@ def evaluate(
     }
     errors: list[str] = []
     warnings: list[str] = []
+    if unexpected_allowlist_keys:
+        errors.append(
+            "allowlist has unsupported filter keys (never use allowlisting as a filter): "
+            + ", ".join(unexpected_allowlist_keys)
+        )
+    for allow_key, allow_reason in sorted(release_allow.items()):
+        if not isinstance(allow_reason, str) or len(allow_reason.strip()) < 20:
+            errors.append(f"allowlist missing_release[{allow_key}] needs a substantive justification (>=20 chars)")
     seen_official: dict[str, str] = {}
     dated = 0
     hunks = 0
@@ -995,6 +1059,15 @@ def evaluate(
     if snapshot.get("case_count") != len(cases):
         errors.append(
             f"snapshot.case_count={snapshot.get('case_count')} but cases={len(cases)}"
+        )
+    if (
+        isinstance(snapshot.get("ai_root_cause"), int)
+        and isinstance(snapshot.get("ai_code_flawed"), int)
+        and snapshot["ai_root_cause"] + snapshot["ai_code_flawed"] != len(cases)
+    ):
+        errors.append(
+            f"snapshot.ai_root_cause({snapshot['ai_root_cause']}) + "
+            f"snapshot.ai_code_flawed({snapshot['ai_code_flawed']}) != cases({len(cases)})"
         )
 
     for case in cases:
@@ -1046,6 +1119,32 @@ def evaluate(
             if not prose or not complete_prose(prose):
                 errors.append(
                     f"{case_id}: {prose_field} is not complete reader prose"
+                )
+        for copy_label, copy_text in (
+            ("description", case.get("description")),
+            ("mechanism", case.get("mechanism")),
+            ("code_evidence.summary", summary),
+            *[
+                (f"code_evidence.steps[{idx}].{field}", step.get(field))
+                for idx, step in enumerate(evidence.get("steps") or [])
+                if isinstance(step, dict)
+                for field in ("title", "detail", "summary")
+            ],
+            *[
+                (f"ir_chain.{field}", val)
+                for field, val in (case.get("ir_chain") or {}).items()
+                if isinstance(val, str)
+            ],
+            *[
+                (f"display_hunks[{idx}].annotation", h.get("annotation"))
+                for idx, h in enumerate(display_hunks(evidence))
+            ],
+        ):
+            bad_term = FORBIDDEN_READER_COPY_RE.search(str(copy_text or ""))
+            if bad_term:
+                errors.append(
+                    f"{case_id}: forbidden reader copy {bad_term.group(0)!r} in {copy_label}; "
+                    'use "AI-assisted change" or "AI-assisted fix"'
                 )
         errors.extend(unpatched_errors(case_id, case))
         errors.extend(ir_chain_errors(case_id, case))
@@ -1442,6 +1541,10 @@ def evaluate(
         errors.append(
             "stale missing_release allowlist: "
             + ", ".join(sorted(unused_release_allow)[:12])
+        )
+    if "exact_publication_dates" in snapshot and snapshot.get("exact_publication_dates") != dated:
+        errors.append(
+            f"snapshot exact_publication_dates={snapshot.get('exact_publication_dates')} does not match dated={dated}"
         )
     if snapshot.get("unknown_publication_dates", 0) != len(cases) - dated:
         errors.append("snapshot unknown_publication_dates does not match cases")

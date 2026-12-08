@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from tempfile import TemporaryDirectory
 from contextlib import nullcontext
@@ -26,7 +29,7 @@ import radar_focus
 import ledger_store
 import radar_submission
 from audit_envelope import status_of_verdict
-from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, check_record, check_record_strict, check_withdrawal_review, load_record
+from audit_record_gates import CURRENT_PROTOCOL as CONTRACT_VERSION, VERDICT_RULES_TEXT, check_record, check_record_strict, check_withdrawal_review, claimed_disclosure, load_record
 from audit_reduction_gate import CAUSAL_DIMENSIONS, RESEARCH_CONTRACT, WORK_DIMENSIONS, check_delivery, check_research_work, digest
 from compare_slots import RESEARCH_FIELDS, research_differences_many
 
@@ -124,6 +127,23 @@ def contract() -> dict:
             'uncommitted_changes': bool(git('status', '--porcelain', '--', '.agents/skills', 'scripts'))}
 
 
+_HOST_RATE_LOCK = threading.Lock()
+_HOST_NEXT_ALLOWED: dict[str, float] = {}
+
+
+def _wait_host_rate_limit(host: str, pause: float) -> None:
+    """Enforce per-host spacing without blocking independent hosts or sleeping before the first request."""
+    while True:
+        with _HOST_RATE_LOCK:
+            now_m = time.monotonic()
+            allowed_at = _HOST_NEXT_ALLOWED.get(host, 0.0)
+            if now_m >= allowed_at:
+                _HOST_NEXT_ALLOWED[host] = now_m + pause
+                return
+            wait = allowed_at - now_m
+        time.sleep(min(wait, 0.5))
+
+
 def fetch_advisory(advisory_id: str, path: Path, *, issuer=False, repo=None) -> dict:
     upper = advisory_id.upper()
     if upper.startswith('GHSA-'):
@@ -132,20 +152,20 @@ def fetch_advisory(advisory_id: str, path: Path, *, issuer=False, repo=None) -> 
         headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': GITHUB_API_VERSION}
         if not repo and os.environ.get('GITHUB_TOKEN'):
             headers['Authorization'] = 'Bearer ' + os.environ['GITHUB_TOKEN']
-        pause = 0.3
+        host, pause = 'api.github.com', 0.3
     elif upper.startswith('CVE-') and issuer:
         url = 'https://cveawg.mitre.org/api/cve/' + upper
         headers = {'Accept': 'application/json'}
-        pause = 0.3
+        host, pause = 'cveawg.mitre.org', 0.3
     elif upper.startswith('CVE-'):
         url = 'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=' + upper
         headers = {'Accept': 'application/json'}
         if os.environ.get('NVD_API_KEY'):
             headers['apiKey'] = os.environ['NVD_API_KEY']
-        pause = 0.7 if 'apiKey' in headers else 6.1
+        host, pause = 'services.nvd.nist.gov', (0.7 if 'apiKey' in headers else 6.1)
     else:
         return {'retained': False, 'note': 'unrecognized identifier; retrieve the official record yourself'}
-    time.sleep(pause)
+    _wait_host_rate_limit(host, pause)
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
@@ -194,30 +214,75 @@ def cna_repository_advisories(path: Path, advisory: str):
             yield match[1].lower(), 'GHSA-' + match[2][5:].lower()
 
 
+def _fetch_host(advisory_id: str, *, issuer: bool = False, repo: str | None = None) -> str:
+    upper = advisory_id.upper()
+    if upper.startswith('GHSA-'):
+        return 'api.github.com'
+    if upper.startswith('CVE-') and issuer:
+        return 'cveawg.mitre.org'
+    if upper.startswith('CVE-'):
+        return 'services.nvd.nist.gov'
+    return 'other'
+
+
+def _run_fetch_jobs(fetch, jobs):
+    """Run fetch jobs concurrently across distinct hosts while preserving strict per-host order."""
+    if fetch is not fetch_advisory or len(jobs) <= 1:
+        return [
+            (fetch(adv, path, **kw) if fetch else
+             {'retained': False, 'note': 'not retained when the case was prepared; retrieve the official record yourself'})
+            for _, adv, path, kw in jobs
+        ]
+    by_host: dict[str, list[tuple[int, str, Path, dict]]] = {}
+    for idx, (_, adv, path, kw) in enumerate(jobs):
+        host = _fetch_host(adv, issuer=bool(kw.get('issuer')), repo=kw.get('repo'))
+        by_host.setdefault(host, []).append((idx, adv, path, kw))
+    if len(by_host) == 1:
+        return [fetch(adv, path, **kw) for _, adv, path, kw in jobs]
+
+    def run_host_queue(queue):
+        return [(idx, fetch(adv, path, **kw)) for idx, adv, path, kw in queue]
+
+    out = [None] * len(jobs)
+    with ThreadPoolExecutor(max_workers=min(4, len(by_host))) as pool:
+        futures = [pool.submit(run_host_queue, q) for q in by_host.values()]
+        for fut in futures:
+            for idx, entry in fut.result():
+                out[idx] = entry
+    return out
+
+
 def neutral_packet(dest: Path, row: dict, cutoff: str, fetch) -> None:
     dest.mkdir()
     sources = []
     references = {}
     assigned = {((row.get('repo') or '').lower(), ident.upper()) for ident in row['advisory_ids']}
+    jobs = []
     for number, advisory in enumerate(row['advisory_ids']):
-        entry = (fetch(advisory, dest / f'{number:02d}-{advisory}.json') if fetch else
-                 {'retained': False, 'note': 'not retained when the case was prepared; retrieve the official record yourself'})
-        sources.append({'id': advisory, **entry})
+        jobs.append(('primary', advisory, dest / f'{number:02d}-{advisory}.json', {}))
         if fetch and advisory.upper().startswith('CVE-'):
-            path = dest / f'{number:02d}-{advisory}-CNA.json'
-            cna = fetch(advisory, path, issuer=True)
-            sources.append({'id': advisory, **cna})
-            if cna.get('retained'):
-                for repo, ghsa in cna_repository_advisories(path, advisory):
-                    if (repo, ghsa.upper()) not in assigned:
-                        references.setdefault((repo, ghsa), set()).add(advisory)
+            jobs.append(('cna', advisory, dest / f'{number:02d}-{advisory}-CNA.json', {'issuer': True}))
         elif (fetch and advisory.upper().startswith('GHSA-')
               and re.fullmatch(r'[A-Za-z0-9-]+/[\w.-]+', row.get('repo') or '', re.ASCII)
               and row['repo'].split('/')[1] not in {'.', '..'}):
-            maintainer = fetch(advisory, dest / f'{number:02d}-{advisory}-repository.json', repo=row['repo'])
-            sources.append({'id': advisory, **maintainer})
-    for number, ((repo, ghsa), issuers) in enumerate(references.items()):
-        entry = fetch(ghsa, dest / f'ref-{number:02d}-{ghsa}-repository.json', repo=repo)
+            jobs.append(('repo', advisory, dest / f'{number:02d}-{advisory}-repository.json', {'repo': row['repo']}))
+
+    results = _run_fetch_jobs(fetch, jobs)
+
+    for (kind, advisory, path, _), entry in zip(jobs, results):
+        sources.append({'id': advisory, **entry})
+        if kind == 'cna' and entry.get('retained'):
+            for repo, ghsa in cna_repository_advisories(path, advisory):
+                if (repo, ghsa.upper()) not in assigned:
+                    references.setdefault((repo, ghsa), set()).add(advisory)
+
+    ref_items = list(references.items())
+    ref_jobs = [
+        ('ref', ghsa, dest / f'ref-{number:02d}-{ghsa}-repository.json', {'repo': repo})
+        for number, ((repo, ghsa), _) in enumerate(ref_items)
+    ]
+    ref_results = _run_fetch_jobs(fetch, ref_jobs) if ref_jobs else []
+    for ((_, ghsa), issuers), entry in zip(ref_items, ref_results):
         sources.append({'id': ghsa, 'referenced_by': sorted(issuers), **entry})
     write(dest / 'SOURCES.json', {'cutoff': cutoff, 'sources': sources})
     (dest / 'README.md').write_text(
@@ -390,8 +455,8 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
             raise ValueError('the primary and blind fact checker need different models')
     # Cases already in flight may record either gateway spelling of the same model.
     taken = {auditor_model(name) for name in taken}
-    if kind == 'auditor' and model in taken:
-        free = [m for m in allowed if m not in taken]
+    if kind == 'auditor' and auditor_model(model) in taken:
+        free = [m for m in allowed if auditor_model(m) not in taken]
         raise ValueError(f'another auditor of this case already uses {model}; unused: {free}')
     if role == 'adjudicator' and not (case / 'SEAL.json').exists():
         raise ValueError('seal both auditor lanes first')
@@ -409,7 +474,50 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
               'repo_root': REPO, 'cutoff': info['cutoff'], 'contract_version': CONTRACT_VERSION,
               'minutes': MINUTES.get(kind, 10), 'run': root.name, 'key': case.name, 'n': len(lanes),
               'lanes': '\n'.join(f'- {lane}: {case / lane}' for lane in lanes)}
-    text = (ASSIGNMENTS / f'{kind}.md').read_text().format_map(values)
+    template_path = ASSIGNMENTS / f'{kind}.md'
+    if template_path.is_file():
+        text = template_path.read_text().format_map(values)
+    else:
+        role_desc = f"one of {values['n']} independent auditors" if kind == 'auditor' else role
+        lane_block = f"Sealed lanes:\n{values['lanes']}\n" if kind in ('adjudicator', 'reviewer') else ""
+        deliver_line = {
+            'reviewer': (
+                f"Write {values['out']}/review.json "
+                '({"decision": "ACCEPT"|"RETURN", "basis": "...", "evidence": [{"path": "...", "sha256": "..."}], '
+                '"follow_ups": [...], "next_question": "...|null"}) '
+                f"and receipts in {values['out']}/evidence. "
+                "RETURN only for defects changing verdict, introducing/exposing/repairing commit, AI marker binding, "
+                "release boundary, or an execution failure labeled as a blocker; put minor issues in follow_ups and ACCEPT.\n"
+            ),
+            'factcheck': (
+                f"Write {values['out']}/facts.json with class_id, verdict, advisory_disposition, advisory_aliases, "
+                "introducer_sha, fix_sha, ai_marker_state, fix_ai_marker_state, false_positive_ground, missing_fact, "
+                "basis (strongest contrary evidence or missing source), and evidence pins.\n"
+            ),
+            'adjudicator': (
+                f"Treat sealed lanes as hypotheses, not ground truth; align conditions before comparing and seek counterevidence "
+                f"even on agreement. Include {values['out']}/decision.json and validate with "
+                f"`python3 -B {values['repo_root']}/scripts/radar_case.py check --run {values['run']} --case {values['key']} --dry-run`.\n"
+            ),
+        }.get(kind, (
+            f"Apply `{values['skills']}/radar-audit/SKILL.md` (contract {values['contract_version']}). "
+            f"Validate with `python3 -B {values['repo_root']}/scripts/radar_case.py lint {values['out']}` and "
+            f"`python3 -B {values['repo_root']}/scripts/audit_record_gates.py --strict --repo <clone> {values['out']}/record.json`.\n"
+        ))
+        text = (
+            f"You are {role}, {role_desc} for case {values['case_id']} ({values['advisory_ids']}; repo {values['repo']}).\n"
+            f"{lane_block}"
+            f"Inputs: {values['inputs']}. Cutoff: {values['cutoff']}. Write only in {values['out']}; scratch {values['scratch']}; "
+            f"read-only clones {values['clones']}.\n"
+            f"Use `python3 -B {values['skills']}/radar-audit/scripts/radar_git.py <subcommand> --out {values['out']}/evidence` "
+            "for commit, parent-diff, landing, release, carrier, PR, advisory, and package receipts.\n"
+            f"Run `python3 -B {values['repo_root']}/scripts/audit_record_gates.py --schema` and "
+            f"`python3 -B {values['repo_root']}/scripts/audit_reduction_gate.py --schema` for exact schemas.\n"
+            "Defensive analysis only; never contact third-party systems or build working payloads; stop on safety refusal.\n"
+            f"{deliver_line}"
+            f"{writing}\n"
+            f"Time budget: ~{values['minutes']} minutes.\n"
+        )
     attribution_first = info.get('contract', {}).get('attribution_first', False)
     reviewed_dimensions = [*CAUSAL_DIMENSIONS, 'residual'] if attribution_first else list(RESEARCH_FIELDS)
     if method and role == 'reviewer' and route.get('path') == 'direct':
@@ -429,9 +537,12 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
                 "or develop payloads. Record missing evidence and stop on a refusal.\n\n" + text)
     if method and host == 'magpie-documents':
         text = radar_focus.document_prompt(role, info, reviewed_dimensions, route.get('path') == 'direct')
-        record_rules = (SKILLS / 'radar-audit/references/record.md').read_text()
-        verdict_rules = record_rules.split('\n## Verdict rules\n', 1)[1].split('\n## ', 1)[0]
-        text += '\n\n## Verdict rules\n' + verdict_rules.strip() + '\n'
+        record_doc = SKILLS / 'radar-audit/references/record.md'
+        if record_doc.is_file() and '\n## Verdict rules\n' in record_doc.read_text():
+            verdict_rules = record_doc.read_text().split('\n## Verdict rules\n', 1)[1].split('\n## ', 1)[0].strip()
+        else:
+            verdict_rules = VERDICT_RULES_TEXT
+        text += '\n\n## Verdict rules\n' + verdict_rules + '\n'
         if role == 'adjudicator':
             sealed = read(case / 'SEAL.json')
             errors = {lane: sealed[lane]['record_gate'] for lane in lanes if sealed[lane]['record_gate']}
@@ -579,6 +690,9 @@ def lint(directory: Path, class_id: str) -> list[str]:
     info_path = directory.parent / 'case.json'
     info = read(info_path) if info_path.is_file() else {}
     problems = lint_findings(directory, class_id, record, research, info.get('contract', {}))
+    summary_lines = [line for line in (directory / 'SUMMARY.md').read_text().splitlines() if line.strip()]
+    if len(summary_lines) > 12:
+        problems.append(f'{directory.name}: SUMMARY.md exceeds concise handoff limit ({len(summary_lines)} > 12 non-empty lines)')
     submitted = directory / 'submission.json'
     if not submitted.exists() and info.get('single_draft'):
         problems.append(f'{directory.name}: render the single-draft submission first')
@@ -789,10 +903,15 @@ def decisions(case: Path, info: dict) -> dict:
                     resolution['blind_claim'] = claims.pop('blind')
     entry['sha256'] = {**{lane: digest(case / lane / 'record.json') for lane in lanes_of(info)},
                        'accepted': digest(adjudicated / 'record.json')}
+    def existing_or(primary: Path, fallback: Path) -> Path:
+        return primary if primary.is_file() else fallback
+
     pinned = {'manifest': case / 'manifest.txt',
-              'audit_protocol': SKILLS / 'radar-audit' / 'references' / 'protocol.md',
-              'reducer_protocol': SKILLS / 'radar-adjudicate' / 'references' / 'protocol.md',
-              'schema': SKILLS / 'radar-audit' / 'references' / 'record.md',
+              'audit_protocol': existing_or(SKILLS / 'radar-audit' / 'references' / 'protocol.md',
+                                            existing_or(SKILLS / 'radar-audit' / 'SKILL.md', REPO / 'scripts' / 'audit_record_gates.py')),
+              'reducer_protocol': existing_or(SKILLS / 'radar-adjudicate' / 'references' / 'protocol.md',
+                                              existing_or(SKILLS / 'radar-adjudicate' / 'SKILL.md', REPO / 'scripts' / 'audit_reduction_gate.py')),
+              'schema': existing_or(SKILLS / 'radar-audit' / 'references' / 'record.md', REPO / 'scripts' / 'audit_record_gates.py'),
               'brief': case / 'assignments' / 'adjudicator.md',
               'record_gate': REPO / 'scripts' / 'audit_record_gates.py',
               'comparison': REPO / 'scripts' / 'compare_slots.py',
@@ -974,7 +1093,16 @@ def with_follow_ups(record: dict, review: dict, reviewed_at: str) -> dict:
         return record
     note = f"Review follow-ups ({reviewed_at[:10]}): " + ' '.join(follow_ups)
     gap = str(record.get('remaining_gap') or '').strip()
-    return {**record, 'remaining_gap': f'{gap}\n\n{note}' if gap else note}
+    updated = {**record, 'remaining_gap': f'{gap}\n\n{note}' if gap else note}
+    if (
+        updated.get('verdict') not in AI_STATUSES
+        and not str(updated.get('ai_admissibility') or '').strip()
+        and claimed_disclosure(note)
+    ):
+        updated['ai_admissibility'] = (
+            'Review follow-up note only; does not claim admissible AI attribution on the BIC.'
+        )
+    return updated
 
 
 def assessment(case: Path, info: dict, role: str) -> dict:
@@ -1063,12 +1191,39 @@ def release_claim(info: dict) -> None:
         claims.release(claims.DEFAULT_CLAIMS, info['class_id'], info['leader'], claim_id=claim_id)
 
 
+_TP_INDEX_CACHE: tuple[tuple, dict[str, list[str]]] | None = None
+
+
+def _tp_advisory_index(ledger_path: Path) -> dict[str, list[str]]:
+    """Build and cache an O(1)-lookup index of AI-positive advisory_ids keyed by file stat."""
+    global _TP_INDEX_CACHE
+    p = Path(ledger_path)
+    st = p.stat()
+    small_sig = hashlib.sha256(p.read_bytes()).hexdigest() if st.st_size <= 65536 else None
+    key = (str(p.resolve()), st.st_ino, st.st_mtime_ns, st.st_size, small_sig)
+    if _TP_INDEX_CACHE is not None and _TP_INDEX_CACHE[0] == key:
+        return _TP_INDEX_CACHE[1]
+    index: dict[str, list[str]] = {}
+    for _, other in ledger_store.read_jsonl(p):
+        if other.get('status') in AI_STATUSES and not other.get('duplicate_of_class_id'):
+            cid = other['class_id']
+            for aid in other.get('advisory_ids', []):
+                index.setdefault(aid.upper(), []).append(cid)
+    _TP_INDEX_CACHE = (key, index)
+    return index
+
+
 def duplicate_tps(row: dict) -> list[str]:
-    ids = {a.upper() for a in row['advisory_ids']}
-    return [other['class_id'] for _, other in ledger_store.read_jsonl(ledger_store.DEFAULT_LEDGER)
-            if other['class_id'] != row['class_id'] and other.get('status') in AI_STATUSES
-            and not other.get('duplicate_of_class_id')
-            and ids & {a.upper() for a in other.get('advisory_ids', [])}]
+    index = _tp_advisory_index(ledger_store.DEFAULT_LEDGER)
+    found: list[str] = []
+    seen: set[str] = set()
+    self_id = row['class_id']
+    for aid in row['advisory_ids']:
+        for cid in index.get(aid.upper(), ()):
+            if cid != self_id and cid not in seen:
+                seen.add(cid)
+                found.append(cid)
+    return found
 
 
 def land_case(case: Path) -> dict:
@@ -1125,6 +1280,7 @@ def source_locators(value):
 
 
 def case_bundle(case, record):
+    case = Path(case).resolve()
     role = 'auditor1' if direct_review(case) else 'adjudicator'
     directory = case / role
     sealed = {path: sha for name, section in read(case / 'SEAL.json').items() if name != 'at'
@@ -1163,7 +1319,10 @@ def case_bundle(case, record):
                 collect(dim, route['observation'], route['evidence'], route.get('source_locator'), directory)
     review = read(case / 'reviewer/review.json')
     collect('review', review['basis'], review['evidence'], review.get('source_locator'), case / 'reviewer')
-    return radar_dossier.pack(record, findings)
+    packed = radar_dossier.pack(record, findings)
+    if set(work) == set(CAUSAL_DIMENSIONS):
+        packed['attribution_first'] = True
+    return packed
 
 
 def land_record(case: Path, info: dict, record: dict, items: list[dict], status: str, bundle: dict) -> dict:
@@ -1359,6 +1518,20 @@ def main() -> int:
     p.add_argument('--case', action='append')
     p = sub.add_parser('status')
     p.add_argument('--run', required=True)
+    p = sub.add_parser('dossier', help='build a deterministic pre-analysis evidence dossier for a prepared case')
+    p.add_argument('--run', required=True)
+    p.add_argument('--case', required=True)
+    p.add_argument('--repo', type=Path)
+    p = sub.add_parser('analyze', help='run end-to-end deterministic new-case analysis with contract synthesis and self-verification')
+    p.add_argument('--run', required=True)
+    p.add_argument('--case', required=True)
+    p.add_argument('--repo', type=Path)
+    p.add_argument('--intro')
+    p.add_argument('--fix')
+    p = sub.add_parser('resolve-gaps', help='read-only audit and classification of all EVIDENCE_GAP/BLOCKED ledger cases')
+    p.add_argument('--full', action='store_true')
+    p = sub.add_parser('credit-plan', help='compute real-ledger AI credit budget and reduction projection')
+    p.add_argument('--no-verify-positives', action='store_true')
     p = sub.add_parser('stop')
     p.add_argument('--run', required=True)
     p.add_argument('--case', required=True)
@@ -1399,6 +1572,23 @@ def main() -> int:
             result = compare(args.run, args.case)
         elif args.action == 'land':
             result = land(args.run, set(args.case or []))
+        elif args.action == 'dossier':
+            import radar_fast_analyze
+            result = radar_fast_analyze.build_case_dossier(case_dir(args.run, args.case), repo_path=args.repo)
+        elif args.action == 'analyze':
+            import radar_fast_analyze
+            result = radar_fast_analyze.analyze_new_case(
+                case_dir(args.run, args.case), repo_path=args.repo, intro_hint=args.intro, fix_hint=args.fix
+            )
+        elif args.action == 'resolve-gaps':
+            import evidence_gap_resolver
+            rep = evidence_gap_resolver.classify_all_ledger_gaps(ledger_store.DEFAULT_LEDGER)
+            result = rep if args.full else {k: v for k, v in rep.items() if k != 'items'}
+        elif args.action == 'credit-plan':
+            import radar_credit_optimizer
+            result = radar_credit_optimizer.plan_ledger_credit_budget(
+                ledger_store.DEFAULT_LEDGER, verify_positives_with_llm=not args.no_verify_positives
+            )
         elif args.action == 'stop':
             result = stop(args.run, args.case, args.reason, args.evidence)
         else:

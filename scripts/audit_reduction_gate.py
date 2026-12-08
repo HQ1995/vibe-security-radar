@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from audit_envelope import PROSE_KEYS, has_prose
-from audit_record_gates import AI_VERDICTS, check_record, check_record_strict, load_record, review_signals
+from audit_record_gates import AI_VERDICTS, check_marker_evidence, check_record, check_record_strict, load_record, review_signals
 from compare_slots import RESEARCH_FIELDS, lane_paths, load_snapshot, research_differences_many
 
 PIN_ROLES = ('manifest', 'audit_protocol', 'reducer_protocol', 'schema', 'brief',
@@ -54,6 +54,11 @@ def check_research_work(research, label, receipt, *, attribution_first=False):
             problems.append(f'{where}: invalid work_state')
         if not text(detail.get('finding')):
             problems.append(f'{where}: needs the supported finding and its scope')
+        if 'source_locator' in detail and detail['source_locator'] is not None:
+            loc = detail['source_locator']
+            valid_loc = text(loc) or (isinstance(loc, list) and bool(loc) and all(text(item) for item in loc))
+            if not valid_loc:
+                problems.append(f'{where}: source_locator must be a nonempty string or list of nonempty strings')
         evidence(detail.get('evidence'), where)
         if grade != 'BOUND' and not text(detail.get('missing_fact')):
             problems.append(f'{where}: an unbound conclusion needs missing_fact')
@@ -68,8 +73,9 @@ def check_research_work(research, label, receipt, *, attribution_first=False):
             if not isinstance(route, dict):
                 problems.append(f'{where}: each route must be an object')
                 continue
-            route_id = route.get('id')
-            if not text(route_id) or route_id in route_ids:
+            route_id_raw = route.get('id')
+            route_id = route_id_raw.strip() if isinstance(route_id_raw, str) else ''
+            if not route_id or route_id in route_ids:
                 problems.append(f'{where}: route IDs must be nonempty and unique')
                 continue
             route_ids.add(route_id)
@@ -87,8 +93,13 @@ def check_research_work(research, label, receipt, *, attribution_first=False):
             elif not text(outcome) or outcome not in TERMINAL_ROUTES:
                 problems.append(f'{where} route {route_id}: invalid status')
             if outcome != 'PENDING':
-                if not text(route.get('observation')):
+                obs = route.get('observation')
+                if not text(obs):
                     problems.append(f'{where} route {route_id}: needs its actual observation')
+                elif (text(detail.get('finding'))
+                      and len(obs.strip()) >= 40
+                      and obs.strip() == detail['finding'].strip()):
+                    problems.append(f'{where} route {route_id}: observation duplicates dimension finding verbatim')
                 evidence(route.get('evidence'), f'{where} route {route_id}')
         next_route = detail.get('next_permitted_route')
         if state == 'COMPLETE':
@@ -99,11 +110,18 @@ def check_research_work(research, label, receipt, *, attribution_first=False):
                 boundaries.append(dimension)
                 if not routes:
                     problems.append(f'{where}: an unbound COMPLETE finding needs a recorded evidence frontier')
+                elif grade == 'UNRESOLVED' and all(
+                    isinstance(r, dict) and r.get('status') == 'ANSWERED' for r in routes
+                ):
+                    problems.append(f'{where}: UNRESOLVED COMPLETE contradicts having only ANSWERED routes')
         elif state == 'UNFINISHED':
             counts['UNFINISHED'] += 1
-            if not text(next_route) or next_route not in pending:
+            if grade == 'BOUND':
+                problems.append(f'{where}: BOUND contradicts UNFINISHED work_state')
+            next_norm = next_route.strip() if isinstance(next_route, str) else ''
+            if not next_norm or next_norm not in pending:
                 problems.append(f'{where}: UNFINISHED needs a next_permitted_route naming a PENDING or FAILED route')
-            worklist.append({'dimension': dimension, 'next_permitted_route': next_route})
+            worklist.append({'dimension': dimension, 'next_permitted_route': next_norm or next_route})
     return problems, counts, worklist, boundaries
 
 
@@ -142,7 +160,8 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
         if not isinstance(value, dict) or not text(value.get('path')):
             problems.append(f'{label}: needs path and sha256')
             return
-        path = (decisions.parent / value['path']).resolve()
+        raw_path = Path(value['path'])
+        path = raw_path.resolve() if raw_path.is_absolute() else (decisions.parent / raw_path).resolve()
         try:
             data = path.read_bytes()
             actual = hashlib.sha256(data).hexdigest()
@@ -239,6 +258,10 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
             if not isinstance(bound, dict) or bound.get(name) != hashes[cid]:
                 problems.append(f'{cid}: {name} digest missing or changed since adjudication')
         problems.extend(check_record(final) + check_record_strict(final))
+        if isinstance(final.get('verdict'), str) and final.get('verdict') in AI_VERDICTS:
+            for mk_err in check_marker_evidence(final):
+                if mk_err not in problems:
+                    problems.append(mk_err)
         if final.get('verdict') != 'FALSE_POSITIVE' and not has_prose(final):
             problems.append(f'{cid}: the accepted record needs its prose in one of {", ".join(PROSE_KEYS)}')
         status = decision.get('status')
@@ -249,8 +272,11 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
             problems.append(f'{cid}: research remains BLOCKED')
         elif status != 'ACCEPTED':
             problems.append(f'{cid}: status must be ACCEPTED or BLOCKED')
-        elif final.get('verdict') in ('EVIDENCE_GAP', 'BLOCKED'):
-            problems.append(f'{cid}: an open verdict cannot be research ACCEPTED')
+        else:
+            if decision.get('next_question') is not None:
+                problems.append(f'{cid}: ACCEPTED must have next_question: null')
+            if final.get('verdict') in ('EVIDENCE_GAP', 'BLOCKED'):
+                problems.append(f'{cid}: an open verdict cannot be research ACCEPTED')
         if not text(decision.get('basis')):
             problems.append(f'{cid}: needs the reducer\'s whole-chain acceptance basis')
         reviewed = decision.get('reviewed_dimensions')
@@ -321,14 +347,72 @@ def check_delivery(manifest: Path, accepted: Path, decisions: Path, lanes: dict[
             'scope': 'delivery integrity; causal truth and publication require separate review'}
 
 
+def schema_spec() -> dict:
+    """Machine-readable research-work (causal-work-v1) and adjudicator decision schema."""
+    return {
+        "research_contract": RESEARCH_CONTRACT,
+        "work_dimensions": list(WORK_DIMENSIONS),
+        "attribution_first_dimensions": list(CAUSAL_DIMENSIONS),
+        "pin_roles": list(PIN_ROLES),
+        "research_sidecar": {
+            "envelope": {
+                "class_id": "str",
+                "protocol_version": "str",
+                "contract": RESEARCH_CONTRACT,
+                "research": "object keyed by dimension",
+            },
+            "dimension_entry": {
+                "evidence_grade": ["BOUND", "QUALIFIED_BOUNDARY", "UNRESOLVED"],
+                "work_state": ["COMPLETE", "UNFINISHED"],
+                "finding": "nonempty str",
+                "source_locator": "optional nonempty str or list[str] naming file/section/line",
+                "evidence": [{"path": "str", "sha256": "64-hex"}],
+                "missing_fact": "null when BOUND; nonempty str when QUALIFIED_BOUNDARY or UNRESOLVED",
+                "next_permitted_route": "null when COMPLETE; PENDING/FAILED route id when UNFINISHED",
+                "routes": [{
+                    "id": "unique nonempty str",
+                    "question": "nonempty str",
+                    "source": "nonempty str",
+                    "evidence_type": "nonempty str",
+                    "status": ["PENDING", "FAILED", *sorted(TERMINAL_ROUTES)],
+                    "observation": "required for non-PENDING",
+                    "evidence": "required list[{path, sha256}] for non-PENDING",
+                }],
+            },
+        },
+        "decision_schema": {
+            "status": ["ACCEPTED", "BLOCKED"],
+            "basis": "nonempty str",
+            "reviewed_dimensions": "subset of RESEARCH_FIELDS covering required dimensions + residual",
+            "resolutions": {
+                "<dimension>": {
+                    "claims": {"<lane>": "nonempty str for every assigned lane"},
+                    "observation": "nonempty str",
+                    "reasoning": "nonempty str",
+                    "conclusion": "nonempty str",
+                    "evidence": [{"path": "str", "sha256": "64-hex"}],
+                }
+            },
+            "evidence": [{"path": "str", "sha256": "64-hex"}],
+            "next_question": "nonempty str when BLOCKED; null when ACCEPTED",
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check a reducer's evidence-backed decisions against exact input/output bytes")
+    parser.add_argument('--schema', action='store_true', help='print the machine-readable causal-work-v1 and decision schema and exit')
     for name in ('manifest', 'accepted', 'decisions'):
-        parser.add_argument('--' + name, required=True, type=Path)
+        parser.add_argument('--' + name, type=Path)
     parser.add_argument('--lane', action='append', help='NAME=PATH; repeat for all assigned auditors')
     parser.add_argument('--research-contract', choices=[RESEARCH_CONTRACT],
                         help='require the explicitly adopted research-work contract')
     args = parser.parse_args()
+    if args.schema:
+        print(json.dumps(schema_spec(), indent=2, sort_keys=True))
+        return 0
+    if not (args.manifest and args.accepted and args.decisions):
+        parser.error('--manifest, --accepted, and --decisions are required (or pass --schema)')
     try:
         report = check_delivery(args.manifest, args.accepted, args.decisions, lane_paths(args.lane),
                                 research_contract=args.research_contract)

@@ -35,5 +35,14 @@ describe("formatPublished", () => {
   it("returns original string for unparseable input", () => {
     expect(formatPublished("not-a-date")).toBe("not-a-date");
   });
+
+  it("formats UTC midnight timestamps on their UTC calendar day regardless of local TZ", () => {
+    expect(formatPublished("2026-03-01T00:00:00Z")).toBe("Mar 1, 2026");
+  });
+
+  it("does not roll over invalid calendar dates", () => {
+    expect(formatPublished("2026-02-31")).toBe("2026-02-31");
+    expect(formatPublished("2026-13")).toBe("2026-13");
+  });
 });
 

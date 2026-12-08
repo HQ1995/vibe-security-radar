@@ -323,13 +323,16 @@ def export_jsonl_incremental(path: Path, *, force: bool = False) -> bool:
             for class_id, raw, _revision, _updated_at in changed:
                 local[class_id] = (raw + chr(10), json.loads(raw))
             _write_jsonl_map(path, local)
-            max_updated = max(row[3] for row in changed)
-            _write_marker(marker_path, max_updated.isoformat())
-            print(
-                f"exported {len(changed)} incremental rows to {path} "
-                f"sha256={sha256(path.read_bytes())}"
-            )
-            return True
+            local_sha = sha256(path.read_bytes())
+            if local_sha == snapshot_sha256():
+                max_updated = max(row[3] for row in changed)
+                _write_marker(marker_path, max_updated.isoformat())
+                print(
+                    f"exported {len(changed)} incremental rows to {path} "
+                    f"sha256={local_sha}"
+                )
+                return True
+            # Concurrent transaction or out-of-ordinal-order arrival diverged from Neon snapshot; fall back to full export.
         if path.exists() and sha256(path.read_bytes()) == snapshot_sha256():
             return False
     cursor = _max_updated_at()
@@ -387,10 +390,16 @@ def validate_update(old: dict, new: dict, *, maintenance: bool = False) -> None:
         raise ValueError("class_id cannot change")
     if new.get("status") not in ALL_STATUSES:
         raise ValueError(f"invalid status: {new.get('status')}")
-    if maintenance and new["status"] in TERMINAL_STATUSES and (
+    if maintenance and (new["status"] in TERMINAL_STATUSES or old.get("status") in TERMINAL_STATUSES) and (
         new["status"] != old.get("status") or new.get("causal_research") != old.get("causal_research")
     ):
-        raise ValueError("use finalize with supporting assessments to land a new research outcome")
+        raise ValueError("use finalize with supporting assessments to land or retract a research outcome")
+    dup_target = new.get("duplicate_of_class_id")
+    if dup_target is not None:
+        if not isinstance(dup_target, str) or not dup_target.strip():
+            raise ValueError("duplicate_of_class_id must be a nonempty class_id string or null")
+        if dup_target == new.get("class_id"):
+            raise ValueError("duplicate_of_class_id cannot point to itself")
     old_ids = old.get("advisory_ids")
     new_ids = new.get("advisory_ids")
     if not isinstance(old_ids, list) or not isinstance(new_ids, list):
@@ -441,7 +450,16 @@ def read_patches(path: Path, *, require_assessments: bool) -> list[dict]:
                 raise SystemExit(f"{path}:{number}: " + "; ".join(errors))
             radar_dossier.unpack(accepted, item.get("source_bundle"))
             dimensions = {claim["dimension"] for claim in item["source_bundle"]["claims"]}
-            if not (set(RESEARCH_FIELDS) - {"residual"} | {"review"}) <= dimensions:
+            is_attribution_first = bool(
+                item.get("attribution_first")
+                or (isinstance(item.get("source_bundle"), dict) and item["source_bundle"].get("attribution_first"))
+            )
+            required_dims = (
+                {"advisory", "mechanism", "bic", "ai", "review"}
+                if is_attribution_first
+                else (set(RESEARCH_FIELDS) - {"residual"} | {"review"})
+            )
+            if not required_dims <= dimensions:
                 raise ValueError("archive a primary source for each research dimension and the source review")
     if len(set(class_ids)) != len(class_ids):
         raise SystemExit(f"{path}: duplicate class_id patch")
@@ -563,7 +581,16 @@ def validate_intake_row(row: dict, files: dict) -> None:
                     raise ValueError(f"{cid}: source {field} type/value mismatch")
             source_ids = [value["ghsa_id"], value.get("cve_id")]
         else:
-            source_ids = [value.get("id"), value.get("cve_id")]
+            cve_meta = value.get("cveMetadata")
+            cve_v5_id = cve_meta.get("cveId") if isinstance(cve_meta, dict) else None
+            source_ids = [value.get("id"), value.get("cve_id"), cve_v5_id]
+            osv_aliases = value.get("aliases")
+            if osv_aliases is not None:
+                if not isinstance(osv_aliases, list):
+                    raise ValueError(f"{cid}: source aliases must be a nullable array")
+                for alias in osv_aliases:
+                    if isinstance(alias, str) and PUBLIC_INTAKE_ID.fullmatch(alias):
+                        source_ids.append(alias)
         identifiers = value.get("identifiers")
         identifiers = [] if identifiers is None else identifiers
         if not isinstance(identifiers, list):
@@ -727,7 +754,13 @@ def apply_updates(
     from psycopg.types.json import Jsonb
 
     patches = read_patches(path, require_assessments=require_assessments)
-    blockers = foreign_active_claims({item["row"]["class_id"] for item in patches}, actor)
+    protected_ids = {
+        key
+        for item in patches
+        for key in (item["row"]["class_id"], *(item["row"].get("advisory_ids") or []))
+        if isinstance(key, str) and key
+    }
+    blockers = foreign_active_claims(protected_ids, actor)
     if blockers:
         detail = "; ".join(
             f"{item['class_id']} slot {item['slot']} held by {item['owner']} until {item['lease_until']}"
@@ -770,6 +803,16 @@ def apply_updates(
                 )
             old = json.loads(current[1])
             validate_update(old, row, maintenance=not require_assessments)
+            dup_target = row.get("duplicate_of_class_id")
+            if dup_target:
+                target_row = conn.execute(
+                    "SELECT raw_json FROM ledger_rows WHERE class_id = %s",
+                    (dup_target,),
+                ).fetchone()
+                if not target_row:
+                    raise ValueError(f"{class_id}: duplicate_of_class_id target not found: {dup_target}")
+                if json.loads(target_row[0]).get("duplicate_of_class_id"):
+                    raise ValueError(f"{class_id}: duplicate_of_class_id target {dup_target} is already folded")
             if not row.get("duplicate_of_class_id"):
                 prior_ids = set() if old.get("duplicate_of_class_id") else {i.upper() for i in old["advisory_ids"]}
                 added_ids.update(i.upper() for i in row["advisory_ids"]

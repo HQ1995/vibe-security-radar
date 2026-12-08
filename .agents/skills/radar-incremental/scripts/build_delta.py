@@ -11,8 +11,8 @@ import re
 from urllib.parse import urlsplit
 
 from fetch import Capturer, STREAMS, timestamp as window_timestamp
-from git_url import parse_repo_url
-from repository_policy import is_metadata_repository
+from git_url import canonical_repo_url, parse_repo_url, rank_product_repositories
+from repository_policy import is_metadata_repository, is_non_product_reference_url, is_product_repository
 
 PUBLIC_ID = re.compile(r"(?:CVE-\d{4}-\d{4,}|GHSA-[23456789cfghjmpqrvwx]{4}(?:-[23456789cfghjmpqrvwx]{4}){2})$", re.I)
 
@@ -54,10 +54,23 @@ class SourceRecord:
     pointer: str
     reviewed_product_repository: str | None = None
     product_mapping_reference: str | None = None
+    corroborated_product_repository: str | None = None
+    corroboration_basis: str | None = None
+    corroboration_reference: str | None = None
+    github_reviewed_at: str | None = None
+
+
+_PRIO_BASIS = {
+    4: "same_repo_security_advisory",
+    3: "commit_or_pr_reference",
+    2: "source_code_location_or_release",
+}
 
 
 def normalize(item: dict, source: str, path: str, pointer: str) -> SourceRecord:
     product_repo = product_reference = None
+    corroborated_repo = corroboration_basis = corroboration_ref = None
+    gh_reviewed_at = None
     if not isinstance(item, dict):
         raise ValueError(f"Expected advisory object: {path}#{pointer}")
     if source == "github":
@@ -97,45 +110,60 @@ def normalize(item: dict, source: str, path: str, pointer: str) -> SourceRecord:
         ids = public_ids(value for _, value in typed_ids)
         published, modified = item["published_at"], item["updated_at"]
         retired = item["withdrawn_at"] is not None
+        if isinstance(item.get("github_reviewed_at"), str):
+            gh_reviewed_at = item["github_reviewed_at"]
         references = arrays["references"]
-        location = item.get("source_code_location")
-        if any(not isinstance(ref, str) for ref in references) or (location is not None and not isinstance(location, str)):
+        raw_location = item.get("source_code_location")
+        if any(not isinstance(ref, str) for ref in references) or (raw_location is not None and not isinstance(raw_location, str)):
             raise ValueError(f"Invalid global advisory reference: {path}#{pointer}")
-        refs = [location, *references]
-        location = parse_repo_url(location or "")
+        refs = [raw_location, *references]
+        location = parse_repo_url(raw_location or "")
         if item.get("type") == "reviewed" and location:
             host, owner, repo = location
-            candidate = f"https://{host}/{owner}/{repo}"
+            candidate = canonical_repo_url(location)
             for ref in references:
                 url = urlsplit(ref) if isinstance(ref, str) else None
                 if (url and url.scheme == "https" and url.netloc.lower() == host.lower()
                         and url.path.rstrip("/").lower() == f"/{owner}/{repo}/security/advisories/{sid}".lower()
-                        and not is_metadata_repository(candidate)):
+                        and not is_metadata_repository(candidate)
+                        and is_product_repository(candidate)):
                     product_repo, product_reference = candidate, ref
                     break
+        ranked = rank_product_repositories(
+            references,
+            source_code_location=raw_location if item.get("type") == "reviewed" else None,
+            ghsa_id=sid,
+        )
+        min_prio = 2 if item.get("type") == "reviewed" else 3
+        if ranked and ranked[0][0] >= min_prio:
+            prio, corroborated_repo, corroboration_ref = ranked[0]
+            corroboration_basis = _PRIO_BASIS.get(prio, "product_reference")
     elif source == "nvd":
         sid = item["id"]
         ids = public_ids([sid])
         published, modified = item["published"], item["lastModified"]
         retired = item.get("vulnStatus", "").lower() == "rejected"
-        refs = [x.get("url") for x in item.get("references", [])]
+        refs = [x.get("url") for x in item.get("references", []) if isinstance(x, dict)]
+        ranked = rank_product_repositories([u for u in refs if isinstance(u, str)])
+        if ranked and ranked[0][0] >= 3:
+            prio, corroborated_repo, corroboration_ref = ranked[0]
+            corroboration_basis = _PRIO_BASIS.get(prio, "commit_or_pr_reference")
     else:
         raise ValueError(f"Unknown advisory source: {source}")
     if not ids or sid.upper() not in ids:
         raise ValueError(f"Invalid source identity: {sid}")
     repos = set()
     for url in refs:
-        if not isinstance(url, str):
+        if not isinstance(url, str) or is_non_product_reference_url(url):
             continue
         parsed = parse_repo_url(url)
         if parsed:
-            host, owner, repo = parsed
-            candidate = f"https://{host}/{owner}/{repo}"
-            if not is_metadata_repository(candidate):
+            candidate = canonical_repo_url(parsed)
+            if not is_metadata_repository(candidate) and is_product_repository(candidate):
                 repos.add(candidate)
     raw_hash = hashlib.sha256(json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     return SourceRecord(source, sid.upper(), ids, published, modified, retired, tuple(sorted(repos)), raw_hash, path, pointer,
-                        product_repo, product_reference)
+                        product_repo, product_reference, corroborated_repo, corroboration_basis, corroboration_ref, gh_reviewed_at)
 
 
 def load_records(capture: Path, coverage: dict) -> list[SourceRecord]:
@@ -342,11 +370,16 @@ def reconcile(records: list[SourceRecord], ledger: list[dict], universe: list[di
             "retired_source_records": retired, "all_sources_retired": all(statuses[root].values()),
             "source_capture_conflicts": conflicts,
             "reviewed_product_repositories": sorted({v.reviewed_product_repository for v in values if v.reviewed_product_repository and not v.retired}),
+            "corroborated_product_repositories": sorted({v.corroborated_product_repository for v in values if v.corroborated_product_repository and not v.retired}),
             "source_records": [{"source": v.source, "source_id": v.source_id, "published": v.published,
                                 "modified": v.modified, "retired": v.retired, "sha256": v.sha256,
                                 "path": v.path, "pointer": v.pointer,
                                 "reviewed_product_repository": v.reviewed_product_repository,
-                                "product_mapping_reference": v.product_mapping_reference} for v in sorted(values, key=lambda x: (x.source, x.source_id, x.sha256))],
+                                "product_mapping_reference": v.product_mapping_reference,
+                                "corroborated_product_repository": v.corroborated_product_repository,
+                                "corroboration_basis": v.corroboration_basis,
+                                "corroboration_reference": v.corroboration_reference,
+                                "github_reviewed_at": v.github_reviewed_at} for v in sorted(values, key=lambda x: (x.source, x.source_id, x.sha256))],
             "research_acceptance": "NOT_ASSESSED_BY_INTAKE", "ledger_write": False,
             "source_payload_changes": payload_changes,
             "content_delta": "CHANGED" if "CHANGED" in payload_changes.values() else

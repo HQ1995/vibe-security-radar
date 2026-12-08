@@ -313,3 +313,54 @@ class TestParseRepoUrl:
 
     def test_empty(self):
         assert parse_repo_url("") is None
+
+
+class TestExtendedForgesAndRanking:
+    def test_patch_and_diff_commit_urls(self):
+        sha = "a" * 40
+        for ext in (".patch", ".diff"):
+            ref = parse_commit_url(f"https://github.com/acme/app/commit/{sha}{ext}")
+            assert ref is not None
+            assert ref.sha == sha
+            assert ref.repo_url == "https://github.com/acme/app"
+
+    def test_rejects_users_and_user_attachments(self):
+        for url in (
+            "https://github.com/users/alice/projects/1",
+            "https://github.com/user-attachments/files/12345/poc.txt",
+            "https://github.com/gist/deadbeef",
+        ):
+            assert parse_repo_url(url) is None
+
+    def test_non_github_forges(self):
+        from git_url import canonical_repo_slug, canonical_repo_url, rank_product_repositories
+
+        kernel = parse_commit_url("https://git.kernel.org/stable/c/1234567890abcdef1234567890abcdef12345678")
+        assert kernel is not None
+        assert kernel.host == "git.kernel.org"
+        assert "linux" in kernel.repo_url
+
+        gs = parse_commit_url("https://chromium.googlesource.com/chromium/src/+/abcdef1234567890")
+        assert gs is not None
+        assert gs.host == "chromium.googlesource.com"
+        assert gs.repo == "src"
+
+        cb = parse_repo_url("https://codeberg.org/forgejo/forgejo/commit/abcdef1234567")
+        assert cb == ("codeberg.org", "forgejo", "forgejo")
+
+        assert parse_repo_url("https://sourceware.org/bugzilla/show_bug.cgi?id=123") is None
+        sw = parse_repo_url("https://sourceware.org/git/glibc.git")
+        assert sw is not None and sw[0] == "sourceware.org"
+
+        assert canonical_repo_slug("https://github.com/Acme/App.git") == "Acme/App"
+        assert canonical_repo_url("https://github.com/Acme/App/issues/1") == "https://github.com/Acme/App"
+
+        # Truncated-slug pruning: pytest-dev/pytes pruned in favor of pytest-dev/pytest
+        ranked = rank_product_repositories([
+            "https://github.com/pytest-dev/pytes",
+            "https://github.com/pytest-dev/pytest/commit/abcdef1234567890",
+            "https://github.com/pypa/advisory-database/blob/main/a.yaml",
+        ])
+        assert ranked[0][1].lower() == "https://github.com/pytest-dev/pytest"
+        assert all("pytes" != r[1].rsplit("/", 1)[-1] for r in ranked)
+        assert all("advisory-database" not in r[1] for r in ranked)

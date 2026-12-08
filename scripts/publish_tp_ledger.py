@@ -110,7 +110,7 @@ def load_ledger_rows(*, from_export: bool = False) -> list[dict]:
 LEDGER_WINDOW_START = "2025-05-01"
 SOURCE_WATERMARK = ROOT / "artifacts/source-watermark.json"
 GHSA_RE = re.compile(r"GHSA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", re.I)
-CVE_RE = re.compile(r"(?<![A-Z0-9])CVE-\d{4}-\d{4,7}(?![A-Z0-9])", re.I)
+CVE_RE = re.compile(r"(?<![A-Z0-9])CVE-\d{4}-\d{4,}(?![A-Z0-9])", re.I)
 SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 COMMIT_URL_RE = re.compile(r"/commit/([0-9a-fA-F]{7,40})")
 REPO_RE = re.compile(r"github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", re.I)
@@ -292,8 +292,8 @@ def unique(values: list[str]) -> list[str]:
 
 
 def is_official_id(value: str | None) -> bool:
-    text = str(value or "")
-    return bool(GHSA_RE.match(text) or CVE_RE.match(text))
+    text = str(value or "").strip()
+    return bool(GHSA_RE.fullmatch(text) or CVE_RE.fullmatch(text))
 
 
 def drop_original_aliases(case: dict) -> dict:
@@ -547,10 +547,11 @@ def ai_marker_text(value: object) -> str | None:
         return None
     if str(value.get("state") or "").upper() not in {"PRESENT", "AI"}:
         return None
+    quote = value.get("quote")
     evidence = value.get("evidence")
     if isinstance(evidence, list):
-        return first_text(*evidence)
-    return first_text(evidence)
+        return first_text(quote, *evidence)
+    return first_text(quote, evidence)
 
 
 def public_text(*values: object) -> str | None:
@@ -980,6 +981,9 @@ def find_cached(
     for key in unique(weak):
         hit = official.get(key.upper())
         if hit and repo_matches(hit, repo):
+            hit_class = str(hit.get("class_id") or "").strip().lower()
+            if hit_class and class_id and hit_class != str(class_id).strip().lower():
+                continue
             return hit, True
     hit = by_class.get(class_id.upper())
     if hit and dropped_ids and set(official_ids_of(hit)) & dropped_ids:
@@ -1207,13 +1211,20 @@ def publication_errors(
             seen[official_id] = case_id
         if not case.get("published_at"):
             errors.append(f"{case_id}: missing published_at")
-        elif date_values and case.get("published_at") not in date_values:
-            errors.append(
-                f"{case_id}: published_at {case.get('published_at')} not traceable "
-                f"to the advisory date table (scripts/first-party-advisory-dates.json); "
-                f"resolve the real advisory date (web search if the APIs miss it), "
-                f"never substitute the introducer commit date"
+        elif dates:
+            expected_date = first_party_date(
+                case_id,
+                list(case.get("aliases") or []),
+                list(case.get("candidate_set") or []),
+                dates=dates,
             )
+            if expected_date != case.get("published_at"):
+                errors.append(
+                    f"{case_id}: published_at {case.get('published_at')} not traceable "
+                    f"to the advisory date table (scripts/first-party-advisory-dates.json); "
+                    f"resolve the real advisory date (web search if the APIs miss it), "
+                    f"never substitute the introducer commit date"
+                )
     return errors
 
 
@@ -1728,7 +1739,12 @@ def build_case(row: dict, overlays: Overlays) -> dict:
             dates=overlays.dates,
         )
         or (cached or {}).get("published_at"),
-        "severity": (cached or {}).get("severity"),
+        "severity": (
+            str((cached or {}).get("severity")).strip().upper()
+            if isinstance((cached or {}).get("severity"), str)
+            and str((cached or {}).get("severity")).strip()
+            else None
+        ),
         "cwes": list((cached or {}).get("cwes") or []),
         "description": ledger_value(row, "description", description, clean=public_prose),
         "references": list((cached or {}).get("references") or []),
@@ -1772,6 +1788,22 @@ def build_case(row: dict, overlays: Overlays) -> dict:
         ),
     )
     case = apply_case_overrides(case, row, rec, overlays.overrides)
+    override_spec = (
+        (overlays.overrides.get("cases") or {}).get(str(row["class_id"]))
+        or (overlays.overrides.get("cases") or {}).get(case["case_id"])
+        or {}
+    )
+    if not override_spec.get("cause_category"):
+        case["cause_category"] = cause_category(
+            list(case.get("cwes") or []),
+            (cached or {}).get("cause_category") if not override_spec.get("cwes") else None,
+            first_text(
+                case.get("mechanism"),
+                (rec or {}).get("bug_semantics"),
+                (rec or {}).get("flaw_origin"),
+                (rec or {}).get("evidence"),
+            ),
+        )
     strip_unpatched_fix_claims(case)
     case["fix_authorship"] = normalize_fix_authorship(
         case.get("fix_authorship"), list(case.get("minimum_fix_set") or [])
@@ -1845,6 +1877,9 @@ def main(argv: list[str] | None = None) -> None:
             and case["unpatched"].get("confirmed") is True
         ):
             apply_security_fix_context(evidence, fix_context)
+            if fix_context:
+                case["publication_issues"] = publication_issues(case)
+                case["publication_status"] = publication_status(case)
         finalize_evidence(evidence)
 
     root_cause = sum(1 for item in cases if item["ledger_status"] == "AI_ROOT_CAUSE")

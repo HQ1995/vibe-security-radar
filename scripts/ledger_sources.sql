@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS ledger_source_blobs (
 );
 CREATE TABLE IF NOT EXISTS ledger_source_manifests (
     class_id text NOT NULL,
-    revision integer NOT NULL,
+    revision bigint NOT NULL,
     record_sha256 text NOT NULL,
     manifest text NOT NULL,
     PRIMARY KEY (class_id, revision),

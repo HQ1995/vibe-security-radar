@@ -429,9 +429,14 @@ export function getAiToolBaseRate(): {
       );
     }
   }
-  const totalCases = [...caseCounts.values()].reduce((a, b) => a + b, 0);
-  const rows = Object.entries(census.families)
-    .filter(([, v]) => v.marked > 0)
+  const activeFamilies = Object.entries(census.families).filter(
+    ([, v]) => v.marked > 0,
+  );
+  const totalCases = activeFamilies.reduce(
+    (sum, [key]) => sum + (caseCounts.get(key) ?? 0),
+    0,
+  );
+  const rows = activeFamilies
     .map(([key, v]) => {
       const cases = caseCounts.get(key) ?? 0;
       const aiCommitShare = v.marked / Math.max(1, census.marked_ai_commits);

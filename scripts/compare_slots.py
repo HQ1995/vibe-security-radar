@@ -14,18 +14,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_record_gates import check_record, check_record_strict, load_record, review_signals
 
-SKIP = re.compile(r"INDEX|manifest|selection|summary|excluded", re.I)
+SKIP = re.compile(r"^(?:INDEX|manifest|selection|summary|excluded)(?:[._-]|$)", re.I)
 SQUASH_SUBJECT = re.compile(r"\(#\d+\)$")
 GIT_ENV = {**os.environ, "GIT_NO_LAZY_FETCH": "1"}
 
 RESEARCH_FIELDS = {
     'advisory': ('verdict', 'advisory_ids', 'advisory_disposition',
-                 'advisory_aliases', 'false_positive_ground'),
+                 'advisory_aliases', 'false_positive_ground', 'withdrawal_review'),
     'mechanism': ('cause', 'mechanism', 'mechanisms', 'bug_semantics',
-                  'flaw_origin', 'counterevidence', 'evidence', 'reasoning'),
-    'bic': ('introducer_sha', 'introducer_parent', 'bic_granularity',
-            'bic_minimality', 'bic_note', 'landing_commit', 'landing_basis',
-            'landing_note', 'decomposed_shas', 'decomposition_probe'),
+                  'flaw_origin', 'impact', 'counterevidence', 'evidence', 'reasoning'),
+    'bic': ('introducer_sha', 'introducer_parent', 'introducer_parent_absent',
+            'bic_granularity', 'bic_minimality', 'bic_note', 'landing_commit',
+            'landing_basis', 'landing_note', 'decomposed_shas', 'decomposition_probe',
+            'pre_ai_era_boundary', 'no_bic_reason', 'universal_ai_squash'),
     'ai': ('ai_on_bic', 'ai_marker', 'ai_admissibility', 'identity_class',
            'disclosure_convention', 'disclosure_convention_evidence',
            'candidate_set', 'candidate_details', 'carrier_set', 'ai_evidence'),
@@ -34,7 +35,8 @@ RESEARCH_FIELDS = {
             'fix_ai_marker', 'fix_chain', 'ir_chain', 'unpatched', 'potential_fix'),
     'versions': ('versions', 'affected_versions', 'fixed_versions',
                  'fixed_release', 'clone_head_sha'),
-    'residual': ('remaining_gap', 'residual_triage', 'flip_condition'),
+    'residual': ('remaining_gap', 'residual_triage', 'flip_condition',
+                 'evidence_gap_category'),
 }
 
 

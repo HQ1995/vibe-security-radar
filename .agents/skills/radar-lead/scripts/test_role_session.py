@@ -174,3 +174,19 @@ def test_focused_sandbox_hides_peer_until_review(tmp_path):
     (case / "route.json").write_text('{"path":"direct"}')
     (case / "SEAL.json").write_text('{"auditor1":{},"factcheck":{},"inputs":{}}')
     assert visible("reviewer", "auditor1/opinion") and not visible("reviewer", "auditor2/opinion")
+
+
+def test_sandbox_isolates_tool_caches_and_git_config(tmp_path):
+    case = tmp_path / "case"
+    for name in ("inputs", "auditor1", "scratch/auditor1"):
+        (case / name).mkdir(parents=True)
+    (case / "case.json").write_text('{"lanes":["auditor1","auditor2"]}')
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    scratch = case / "scratch/auditor1"
+    argv = rs.role_sandbox.command(runtime, scratch, case / "auditor1", "/usr/bin/env")
+    env_pairs = {argv[i + 1]: argv[i + 2] for i, tok in enumerate(argv) if tok == "--setenv"}
+    for key in ("GOPATH", "GOMODCACHE", "npm_config_cache", "PIP_CACHE_DIR", "UV_CACHE_DIR", "XDG_CACHE_HOME"):
+        assert env_pairs[key].startswith(str(scratch / ".cache"))
+    assert env_pairs["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert env_pairs["GIT_CONFIG_NOSYSTEM"] == "1"

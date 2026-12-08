@@ -850,3 +850,46 @@ describe("global error page", () => {
     expect(html).not.toContain("database credential");
   });
 });
+
+describe("filter and formatting invariants", () => {
+  it("partitions all published cases across severity filter options regardless of casing", () => {
+    const cases = getResearchCases();
+    const labels = getResearchLabels();
+    const empty = {
+      query: "",
+      cause: "",
+      contribution: "",
+      tool: "",
+      language: "",
+      repository: "",
+      month: "",
+      severity: "",
+    };
+    const total = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "none"].reduce(
+      (sum, severity) =>
+        sum + filterResearchCases(cases, { ...empty, severity }, labels).length,
+      0,
+    );
+    expect(total).toBe(cases.length);
+  });
+
+  it("matches null cause_category under other_ambiguous filter", () => {
+    const labels = getResearchLabels();
+    const sample = { ...getResearchCases()[0], cause_category: null };
+    const matched = filterResearchCases(
+      [sample],
+      {
+        query: "",
+        cause: "other_ambiguous",
+        contribution: "",
+        tool: "",
+        language: "",
+        repository: "",
+        month: "",
+        severity: "",
+      },
+      labels,
+    );
+    expect(matched).toHaveLength(1);
+  });
+});

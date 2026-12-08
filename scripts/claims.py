@@ -46,9 +46,12 @@ def state(events: list[dict], at: str | None = None) -> dict[tuple[str, str], di
                 json.dumps(event, sort_keys=True).encode()
             ).hexdigest()
             prior = current.get(key)
-            if prior and prior["claimed"] and not prior["legacy"] and (
-                token != prior["claim_id"] or event["owner"] != prior["owner"]
-                or event.get("scope", "") != prior["scope"]
+            if prior and prior["claimed"] and (
+                event["owner"] != prior["owner"]
+                or (
+                    not prior["legacy"]
+                    and (token != prior["claim_id"] or event.get("scope", "") != prior["scope"])
+                )
             ):
                 raise ClaimsError(f"{key}: cannot replace an unreleased claim")
             current[key] = {

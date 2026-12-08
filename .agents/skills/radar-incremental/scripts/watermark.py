@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import timezone
 import fcntl
 import hashlib
 import json
@@ -64,7 +65,8 @@ def advance_locked(run: Path, watermark: Path, sources: Path) -> dict:
     chain.append({"path": str(copied.relative_to(ROOT) if ROOT in copied.parents else copied), "sha256": recorded["delta_sha256"],
                   "summary_sha256": summary_sha, "window": window,
                   "components": recorded.get("components")})
-    current.update(source_capture_watermark=window["end"], next_window_start=window["end"][:10] + "T00:00:00Z",
+    end_utc = instant(window["end"]).astimezone(timezone.utc)
+    current.update(source_capture_watermark=window["end"], next_window_start=end_utc.strftime("%Y-%m-%dT00:00:00Z"),
                    verified_by={"run": run.name, "coverage_sha256": hashlib.sha256(capture_bytes).hexdigest(),
                                 "classified_components": recorded.get("components")})
     temporary = watermark.with_suffix(".tmp")

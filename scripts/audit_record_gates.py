@@ -25,8 +25,8 @@ GRANULARITIES = {
     "AGGREGATE_MEMBERS_UNREACHABLE",
     "NON_GIT_BOUNDARY",
 }
-MARKER_STATES = {"PRESENT", "ABSENT", "UNKNOWN"}
-FIX_MARKER_STATES = MARKER_STATES | {"ANNOTATION_ONLY"}
+MARKER_STATES = {"PRESENT", "ABSENT", "UNKNOWN", "ANNOTATION_ONLY"}
+FIX_MARKER_STATES = MARKER_STATES
 FIX_GRANULARITIES = {"ATOMIC", "CARRIER_BUNDLE", "UNRESOLVED", "NO_FIX_OBJECT"}
 LANDING_BASIS = {
     "PROSE_CARRIER_ON_DEFAULT",
@@ -42,6 +42,7 @@ FP_GROUNDS = {
 }
 CONTRACT_VERSION = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\.(\d+)$")
 IMPACT_CONTRACT = (2026, 10, 14, 1)
+CURRENT_CONTRACT = (2026, 10, 15, 1)
 IMPACT_FIELDS = ("affected", "prerequisites", "effect")
 IDENTITY_CLASSES = {
     "HUMAN",
@@ -59,18 +60,59 @@ DISCLOSURE_STATES = {
     "POLICY_MENTIONS_AI",
     "NO_DATE",
 }
+PRE_AI_ERA_CUTOFF = "2022-06-01"
+PRE_AI_EVIDENCE_TYPES = {
+    "GIT_COMMIT_DATE",
+    "GIT_ROOT_IMPORT",
+    "RELEASE_TAG",
+    "EXTERNAL_VCS",
+    "PUBLISHED_ARTIFACT",
+}
+NO_BIC_REASONS = {
+    "EXTERNAL_REGISTRY_COMPROMISE",
+    "NON_SOURCE_ARTIFACT_TAMPERING",
+}
+EVIDENCE_GAP_CATEGORIES = {
+    "CLOSED_SOURCE_OR_PRIVATE_REPO",
+    "UNREACHABLE_POST_AI_AGGREGATE",
+    "POST_AI_PLACEHOLDER_IDENTITY",
+    "SUPPRESSED_AI_DISCLOSURE_POLICY",
+    "UNRELEASED_VULNERABLE_WINDOW",
+    "WRONG_OR_NON_PRODUCT_REPO",
+    "MISSING_POST_AI_HISTORY_OBJECT",
+    "AMBIGUOUS_FIX_OR_UNRESOLVED_MECHANISM",
+}
 NOTE_MIN = 20
+
+VERDICT_RULES_TEXT = """\
+Decide whether an AI-assisted implementation materially contributed to the reported vulnerability.
+Compare the changed behavior to its parent under matched configuration and authority, and bind AI evidence to that implementation.
+- AI_ROOT_CAUSE: the vulnerable behavior first enters the tree in an AI-attributed change.
+- AI_CODE_FLAWED: the earlier origin is human (the human origin is `flaw_origin`) and the AI-attributed change is itself the flawed logic, new exposure path, or incomplete remediation (its SHA is `introducer_sha`).
+- NOT_AI: the causal object has a recovered named human/organization identity (human or human-gh-noreply), no AI marker on any local carrier, and a contemporaneous disclosure-convention check.
+- FALSE_POSITIVE: affirmative evidence refutes the shared vulnerability claim (false_positive_ground). An identifier-only retirement leaves the shared claim open.
+- EVIDENCE_GAP: a decisive fact remains unknown after the bounded probe (lands as BLOCKED with remaining_gap and flip_condition).
+For a release bundling unrelated changes, a trailer credits the release as a whole; attribute only via a recovered authoring member or causal-change disclosure.
+Introduction, new exposure, and incomplete remediation qualify as AI-attributed cases; fix-only AI or repo config files never establish defect attribution.\
+"""
 
 DISCLOSURE = re.compile(
     r"\b(?:generated[- ]with|generated[- ]by|co[- ]authored[- ]by|authored[- ]by"
-    r"|written[- ]by|assisted[- ]by|produced[- ]by)\b[^\n]{0,60}?"
+    r"|written[- ]by|assisted[- ]by|produced[- ]by)\b[^\n.!?;]{0,60}?"
     r"\b(?:claude|copilot|cursor|codex|chatgpt|gpt-?[45]|gemini|devin|aider|windsurf)\b"
     r"|\[AI\]|\bClaude Code\b",
     re.I,
 )
+SEARCH_PATTERN_LITERAL = re.compile(
+    r"(?i)(?:[a-z0-9_-]+\|[a-z0-9_-]+\|[a-z0-9_-]+|(?:co-authored-by|assisted-by|generated-with)/(?:anthropic|claude|copilot|cursor|codex|gpt))"
+)
 DENIAL = re.compile(
-    r"\b(no|not|none|never|without|absent|missing|denies|denied|ruled out|found no"
+    r"\b(no|not|none|never|neither|nor|without|absent|missing|denies|denied|ruled out|found no"
     r"|lacks|lacking|zero|excluded|irrelevant|unknown|cannot|0)\b",
+    re.I,
+)
+RESIDUAL_CLOSURE = re.compile(
+    r"\b(closes|closed|resolved|resolves|eliminated|eliminates|remediated|mitigated|fixed)\b",
     re.I,
 )
 RESIDUAL = re.compile(
@@ -79,6 +121,10 @@ RESIDUAL = re.compile(
     r"|partial(?:ly)? (?:fix|remediat|patch)\w*)\b",
     re.I,
 )
+UNCLOSED_SYNTAX_RE = re.compile(
+    r"(?i)^unclosed\s+(?:['\"`{(\[<]|quote|tag|bracket|brace|paren|parenthes|string|comment|html|xml|json|element|block|delimiter|token)"
+)
+PREFIX_PARENT_VULN_RE = re.compile(r"(?i)\b(?:parent|pre-fix|before\s+fix)\s+[0-9a-f]{7,40}\s+$")
 JUDGMENT_KEYS = (
     "flaw_origin",
     "bug_semantics",
@@ -106,14 +152,27 @@ def judgment_text(record: dict) -> str:
 
 
 def denied_around(text: str, start: int, end: int) -> bool:
-    return bool(
-        DENIAL.search(text[max(0, start - 70) : start])
-        or DENIAL.search(text[end : end + 40])
-    )
+    return bool(DENIAL.search(text[max(0, start - 70) : end + 50]))
+
+
+def _is_residual_fp(text: str, start: int, end: int, matched: str) -> bool:
+    if denied_around(text, start, end):
+        return True
+    low = matched.lower()
+    if low == "unclosed" and UNCLOSED_SYNTAX_RE.match(text[start : start + 40]):
+        return True
+    if low == "still vulnerable" and PREFIX_PARENT_VULN_RE.search(text[max(0, start - 55) : start]):
+        return True
+    if low == "residual" and RESIDUAL_CLOSURE.search(text[max(0, start - 35) : start]):
+        return True
+    return False
 
 
 def claimed_disclosure(text: str) -> str:
     for match in DISCLOSURE.finditer(text):
+        snippet = text[max(0, match.start() - 20) : min(len(text), match.end() + 25)]
+        if SEARCH_PATTERN_LITERAL.search(snippet):
+            continue
         if denied_around(text, match.start(), match.end()):
             continue
         return match.group(0)
@@ -130,9 +189,48 @@ def residual_denied(record: dict) -> bool:
     )
 
 EXTERNAL_VCS = re.compile(
-    r"\b(?:svn|subversion|cvs)\b.{0,400}\b(?:revision|changeset|r\d+)\b",
+    r"\b(?:svn|subversion|cvs|pijul|mercurial|hg|bazaar|bzr|darcs|fossil|perforce|p4|bitkeeper|monotone)\b"
+    r".{0,400}\b(?:revision|changeset|change|patch|r\d+|[A-Z2-7]{12,})\b",
     re.I | re.S,
 )
+
+
+def check_pre_ai_era_boundary(record: dict) -> tuple[bool, list[str]]:
+    """Validate optional `pre_ai_era_boundary` chronological proof (< 2022-06-01)."""
+    boundary = record.get("pre_ai_era_boundary")
+    if boundary is None:
+        return False, []
+    cid = str(record.get("class_id") or "?")
+    if not isinstance(boundary, dict):
+        return False, [f"{cid}: pre_ai_era_boundary must be a JSON object"]
+    errs: list[str] = []
+    obs = str(boundary.get("earliest_observed_date") or "").strip()
+    try:
+        parsed_day = date.fromisoformat(obs[:10])
+        if parsed_day.isoformat() >= PRE_AI_ERA_CUTOFF:
+            errs.append(
+                f"{cid}: pre_ai_era_boundary.earliest_observed_date {obs!r} must predate {PRE_AI_ERA_CUTOFF}"
+            )
+    except ValueError:
+        errs.append(f"{cid}: pre_ai_era_boundary.earliest_observed_date must be an ISO date")
+    etype = str(boundary.get("evidence_type") or "").strip().upper()
+    if etype not in PRE_AI_EVIDENCE_TYPES:
+        errs.append(f"{cid}: pre_ai_era_boundary.evidence_type must be one of {sorted(PRE_AI_EVIDENCE_TYPES)}")
+    basis = str(boundary.get("basis") or "").strip()
+    if len(basis) < NOTE_MIN:
+        errs.append(f"{cid}: pre_ai_era_boundary.basis requires at least {NOTE_MIN} characters citing primary dated evidence")
+    return (not errs), errs
+
+
+def is_external_registry_compromise(record: dict) -> bool:
+    reason = str(record.get("no_bic_reason") or "").strip().upper()
+    prose = " ".join(str(record.get(k) or "") for k in ("evidence", "reasoning", "flaw_origin")).strip()
+    return (
+        record.get("verdict") == "NOT_AI"
+        and record.get("introducer_sha") is None
+        and reason in NO_BIC_REASONS
+        and len(prose) >= NOTE_MIN
+    )
 
 
 def official_ids(record: dict) -> list[str]:
@@ -190,6 +288,8 @@ def check_record(record: dict) -> list[str]:
     provenance = " ".join(
         str(record.get(k) or "") for k in ("flaw_origin", "evidence", "reasoning")
     )
+    pre_ai_ok, pre_ai_errs = check_pre_ai_era_boundary(record)
+    problems.extend(pre_ai_errs)
     external_vcs_bic = (
         verdict == "NOT_AI"
         and intro is None
@@ -197,10 +297,12 @@ def check_record(record: dict) -> list[str]:
         and record.get("introducer_parent_absent") is True
         and EXTERNAL_VCS.search(provenance)
     )
-    if not (isinstance(intro, str) and SHA40.match(intro)) and not external_vcs_bic:
+    pre_ai_non_git_bic = verdict == "NOT_AI" and intro is None and pre_ai_ok
+    registry_compromise = is_external_registry_compromise(record)
+    if not (isinstance(intro, str) and SHA40.match(intro)) and not external_vcs_bic and not pre_ai_non_git_bic and not registry_compromise:
         problems.append(
             f"{cid}: closed {verdict} requires a 40-hex introducer_sha "
-            "or a verified non-Git SVN/CVS BIC boundary"
+            "or a verified non-Git VCS / pre-AI chronological / external-registry boundary"
         )
 
     fix = record.get("fix_sha") or record.get("direct_fix_sha")
@@ -208,7 +310,7 @@ def check_record(record: dict) -> list[str]:
                      and isinstance(record.get("fix_note"), str) and bool(record["fix_note"].strip())
                      and isinstance(record.get("fix_ai_marker"), dict) and record["fix_ai_marker"].get("state") == "UNKNOWN"
                      and not any(record.get(k) for k in ("fix_sha", "direct_fix_sha", "atomic_repair_sha", "fix_shas", "unpatched")))
-    if not qualified_fix and not (isinstance(fix, str) and SHA40.match(fix)):
+    if not qualified_fix and not registry_compromise and not (isinstance(fix, str) and SHA40.match(fix)):
         unpatched_record = record.get("unpatched")
         potential_fix = (
             (unpatched_record or {}).get("potential_fix")
@@ -237,7 +339,7 @@ def check_withdrawal_review(record: dict) -> list[str]:
     retired = {alias for alias, state in states.items() if state in DEAD_DISPOSITIONS}
     if retired or str(record.get("advisory_disposition")).upper() in DEAD_DISPOSITIONS:
         ids = official_ids(record)
-        if not ids or not set(ids) <= states.keys() or states.get(ids[0]) != record.get("advisory_disposition"):
+        if not ids or not set(ids) <= states.keys() or states.get(ids[0]) != str(record.get("advisory_disposition") or "").strip().upper():
             return ["withdrawal review needs the source state of every confirmed case identifier"]
     reviews = record.get("withdrawal_review", {})
     if not isinstance(reviews, dict) or set(reviews) != retired:
@@ -266,7 +368,8 @@ def check_withdrawal_review(record: dict) -> list[str]:
             and re.fullmatch(r"[0-9a-f]{64}", str(pin.get("sha256", ""))) for pin in pins
         ):
             return [f"{alias}: withdrawal review needs primary source URLs and SHA-256 receipts"]
-    if (record.get("verdict") == "FALSE_POSITIVE" and record.get("false_positive_ground") == "ADVISORY_REJECTED_ALIAS"
+    if (record.get("verdict") == "FALSE_POSITIVE"
+            and str(record.get("false_positive_ground") or "").strip().upper() == "ADVISORY_REJECTED_ALIAS"
             and "claim_refuted" not in assessments):
         return ["identifier retirement alone cannot refute the shared case"]
     return []
@@ -276,7 +379,7 @@ def check_record_strict(record: dict) -> list[str]:
     cid = str(record.get("class_id") or "?")
     verdict = record.get("verdict")
     if verdict is None:
-        return []
+        return [f"{cid}: strict: missing verdict"]
     if not isinstance(verdict, str):
         return [f"{cid}: strict: verdict must be a string"]
     problems: list[str] = []
@@ -328,8 +431,8 @@ def check_record_strict(record: dict) -> list[str]:
                     f"{cid}: strict: NON_GIT_BOUNDARY requires introducer_sha null"
                 )
         elif granularity == "ATOMIC":
-            landing = str(record.get("landing_commit") or "").lower()
-            intro = str(record.get("introducer_sha") or "").lower()
+            landing = need("landing_commit").lower()
+            intro = need("introducer_sha").lower()
             if landing and landing == intro:
                 problems.append(
                     f"{cid}: strict: introducer_sha is its own landing commit, "
@@ -372,9 +475,15 @@ def check_record_strict(record: dict) -> list[str]:
                 f"{cid}: strict: fix_granularity must be one of "
                 f"{sorted(FIX_GRANULARITIES)}"
             )
-        repair = need("atomic_repair_sha").lower()
-        if repair and not SHA40.match(repair):
-            problems.append(f"{cid}: strict: atomic_repair_sha must be a 40-hex sha")
+        repair_raw = need("atomic_repair_sha")
+        if repair_raw and not SHA40.match(repair_raw):
+            problems.append(f"{cid}: strict: atomic_repair_sha must be a lowercase 40-hex sha")
+        if fix_granularity == "CARRIER_BUNDLE" and not SHA40.match(repair_raw):
+            problems.append(f"{cid}: strict: CARRIER_BUNDLE requires a 40-hex atomic_repair_sha")
+        if fix_granularity == "NO_FIX_OBJECT" and any(
+            record.get(k) for k in ("fix_sha", "direct_fix_sha", "atomic_repair_sha", "fix_shas", "minimum_fix_set")
+        ):
+            problems.append(f"{cid}: strict: NO_FIX_OBJECT cannot claim a fix commit SHA or minimum_fix_set")
         others = record.get("fix_shas")
         if others is not None and (
             not isinstance(others, list)
@@ -384,6 +493,19 @@ def check_record_strict(record: dict) -> list[str]:
                 f"{cid}: strict: fix_shas must list the other 40-hex landings of the "
                 "same repair"
             )
+        min_fix = record.get("minimum_fix_set")
+        if min_fix is not None and (
+            not isinstance(min_fix, list)
+            or not all(isinstance(sha, str) and SHA40.match(sha) for sha in min_fix)
+        ):
+            problems.append(f"{cid}: strict: minimum_fix_set must be a list of 40-hex SHAs")
+        for version_key in ("affected_versions", "fixed_versions"):
+            vval = record.get(version_key)
+            if vval is not None and (
+                not isinstance(vval, list)
+                or not all(isinstance(item, str) and item.strip() for item in vval)
+            ):
+                problems.append(f"{cid}: strict: {version_key} must be a list of nonempty version strings")
 
     if verdict in CLOSED and not need("flip_condition"):
         problems.append(
@@ -425,15 +547,17 @@ def check_record_strict(record: dict) -> list[str]:
         problems.append(f"{cid}: strict: NOT_AI contradicts ai_on_bic true")
 
     if verdict == "NOT_AI":
-        if record.get("protocol_version") == CURRENT_PROTOCOL and bic_marker not in {"ABSENT", "ANNOTATION_ONLY"}:
+        if contract_version(record) >= CURRENT_CONTRACT and bic_marker not in {"ABSENT", "ANNOTATION_ONLY"}:
             problems.append(f"{cid}: strict: NOT_AI needs an examined causal marker with no attributable AI activity")
+        pre_ai_ok, _ = check_pre_ai_era_boundary(record)
+        reg_comp = is_external_registry_compromise(record)
         identity = need("identity_class").upper().replace("-", "_")
         if identity not in IDENTITY_CLASSES:
             problems.append(
                 f"{cid}: strict: NOT_AI requires identity_class one of "
                 f"{sorted(IDENTITY_CLASSES)}"
             )
-        elif identity not in NAMED_IDENTITIES:
+        elif identity not in NAMED_IDENTITIES and not pre_ai_ok and not reg_comp:
             problems.append(
                 f"{cid}: strict: NOT_AI needs a recovered named identity on the BIC "
                 f"object; {identity} is EVIDENCE_GAP (step 4)"
@@ -444,6 +568,25 @@ def check_record_strict(record: dict) -> list[str]:
                 f"{cid}: strict: NOT_AI requires the repo's disclosure convention at "
                 f"the BIC date, one of {sorted(DISCLOSURE_STATES)}"
             )
+
+    if "universal_ai_squash" in record and record["universal_ai_squash"] is not None:
+        uas = record["universal_ai_squash"]
+        if not isinstance(uas, dict):
+            problems.append(f"{cid}: strict: universal_ai_squash must be a JSON object")
+        else:
+            mc = uas.get("member_count")
+            am = uas.get("ai_marked_members")
+            if not isinstance(mc, int) or not isinstance(am, int) or mc < 2 or am != mc:
+                problems.append(f"{cid}: strict: universal_ai_squash requires member_count >= 2 with ai_marked_members == member_count")
+            if verdict not in AI_VERDICTS:
+                problems.append(f"{cid}: strict: universal_ai_squash applies only to AI verdicts")
+
+    if "evidence_gap_category" in record and record["evidence_gap_category"] is not None:
+        egc = need("evidence_gap_category").upper()
+        if verdict not in OPEN:
+            problems.append(f"{cid}: strict: evidence_gap_category is valid only on open EVIDENCE_GAP/BLOCKED verdicts")
+        elif egc not in EVIDENCE_GAP_CATEGORIES:
+            problems.append(f"{cid}: strict: evidence_gap_category must be one of {sorted(EVIDENCE_GAP_CATEGORIES)}")
 
     if verdict == "FALSE_POSITIVE" and need("false_positive_ground").upper() not in FP_GROUNDS:
         problems.append(
@@ -507,17 +650,26 @@ def check_record_strict(record: dict) -> list[str]:
                 problems.append(f"{cid}: strict: advisory_aliases has conflicting states for {alias_id}")
             alias_states[alias_id] = alias_state
 
-        if (verdict == "FALSE_POSITIVE" and need("false_positive_ground") == "ADVISORY_REJECTED_ALIAS"
+        if (verdict == "FALSE_POSITIVE" and need("false_positive_ground").upper() == "ADVISORY_REJECTED_ALIAS"
                 and not DEAD_DISPOSITIONS.intersection(alias_states.values())):
             problems.append(f"{cid}: strict: exclusion requires a withdrawn, rejected or duplicate source")
 
-    if "withdrawal_review" in record:
+    has_dead_alias = disposition in DEAD_DISPOSITIONS or (
+        isinstance(aliases, list)
+        and any(
+            isinstance(item, dict) and str(item.get("state") or "").upper() in DEAD_DISPOSITIONS
+            for item in aliases
+        )
+    )
+    if "withdrawal_review" in record or (contract_version(record) >= CURRENT_CONTRACT and has_dead_alias):
         problems.extend(check_withdrawal_review(record))
+    if contract_version(record) >= CURRENT_CONTRACT and verdict in AI_VERDICTS:
+        problems.extend(check_marker_evidence(record))
 
     if verdict in CLOSED and not need("remaining_gap") and not residual_denied(record):
         text = judgment_text(record)
         for match in RESIDUAL.finditer(text):
-            if denied_around(text, match.start(), match.end()):
+            if _is_residual_fp(text, match.start(), match.end(), match.group(0)):
                 continue
             problems.append(
                 f"{cid}: strict: evidence names a residual or incomplete surface "
@@ -576,7 +728,7 @@ def review_signals(record: dict) -> list[str]:
         and not residual_denied(record)
     ):
         for match in RESIDUAL.finditer(text):
-            if denied_around(text, match.start(), match.end()):
+            if _is_residual_fp(text, match.start(), match.end(), match.group(0)):
                 continue
             signals.append(
                 f"{cid}: signal: evidence names a residual or incomplete surface "
@@ -601,11 +753,90 @@ def load_record(text: str) -> dict:
     return record
 
 
+def _load_ai_markers_module():
+    skills_scripts = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "radar-audit" / "scripts"
+    if str(skills_scripts) not in sys.path and skills_scripts.is_dir():
+        sys.path.insert(0, str(skills_scripts))
+    try:
+        import ai_markers
+        return ai_markers
+    except ImportError:
+        return None
+
+
+def _parse_commit_date_iso(headers: str) -> str | None:
+    from datetime import datetime, timedelta, timezone
+    for prefix in ("author ", "committer "):
+        for line in headers.splitlines():
+            if line.startswith(prefix):
+                m = re.search(r"> (\d+) ([+-]\d{4})$", line)
+                if m:
+                    epoch, tz = int(m.group(1)), m.group(2)
+                    offset = (1 if tz[0] == "+" else -1) * (int(tz[1:3]) * 60 + int(tz[3:]))
+                    return datetime.fromtimestamp(epoch, timezone(timedelta(minutes=offset))).isoformat()
+    return None
+
+
+def _parse_header_value(headers: str, key: str) -> str:
+    prefix = key + " "
+    for line in headers.splitlines():
+        if line.startswith(prefix):
+            return line[len(prefix):]
+    return ""
+
+
 def check_git_evidence(record: dict, repo: Path) -> list[str]:
     cid = record.get("class_id", "?")
     problems = []
-    objects = {}
+    objects: dict[str, str | None] = {}
     env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+
+    # Collect all referenced SHAs and prefetch them in ONE single `git cat-file --batch` call.
+    prefetch: list[str] = []
+    for field in ("introducer_sha", "fix_sha", "direct_fix_sha", "atomic_repair_sha"):
+        val = record.get(field)
+        if isinstance(val, str) and SHA40.fullmatch(val) and val not in prefetch:
+            prefetch.append(val)
+    for mfield in ("ai_marker", "fix_ai_marker"):
+        marker = record.get(mfield)
+        if isinstance(marker, dict) and str(marker.get("state", "")).upper() == "PRESENT":
+            msha = marker.get("sha")
+            if isinstance(msha, str) and SHA40.fullmatch(msha) and msha not in prefetch:
+                prefetch.append(msha)
+
+    if prefetch:
+        try:
+            proc = subprocess.run(
+                ["git", "--no-replace-objects", "-C", str(repo), "cat-file", "--batch"],
+                input=("\n".join(prefetch) + "\n").encode(), capture_output=True, timeout=30, env=env,
+            )
+            if proc.returncode == 0:
+                data = proc.stdout
+                pos = 0
+                for sha in prefetch:
+                    nl = data.find(b"\n", pos)
+                    if nl == -1:
+                        break
+                    header = data[pos:nl].decode("utf-8", errors="replace")
+                    pos = nl + 1
+                    fields = header.split()
+                    if len(fields) != 3:
+                        problems.append(f"{cid}: git: commit {sha} unavailable in {repo}; recover evidence or record the gap")
+                        objects[sha] = None
+                    elif fields[:2] != [sha, "commit"]:
+                        size = int(fields[2])
+                        pos += size + 1
+                        problems.append(f"{cid}: git: {sha} is not the named commit object")
+                        objects[sha] = None
+                    else:
+                        size = int(fields[2])
+                        body = data[pos:pos + size].decode("utf-8", errors="replace")
+                        pos += size + 1
+                        objects[sha] = body.removesuffix("\n")
+        except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+            for sha in prefetch:
+                problems.append(f"{cid}: git: cannot read {sha}: {exc}")
+                objects[sha] = None
 
     def read_commit(sha):
         if not isinstance(sha, str) or not SHA40.fullmatch(sha):
@@ -635,23 +866,170 @@ def check_git_evidence(record: dict, repo: Path) -> list[str]:
         return objects[sha]
 
     intro = record.get("introducer_sha")
+    intro_raw = None
     if intro:
-        raw = read_commit(intro)
-        parent = record.get("introducer_parent")
-        if raw is not None and parent:
-            parents = re.findall(r"^parent ([0-9a-f]{40})$", raw.partition("\n\n")[0], re.M)
-            if parent not in parents:
+        intro_raw = read_commit(intro)
+        if intro_raw is not None:
+            headers, _, message = intro_raw.partition("\n\n")
+            parents = re.findall(r"^parent ([0-9a-f]{40})$", headers, re.M)
+            parent = record.get("introducer_parent")
+            if parent and parent not in parents:
                 problems.append(f"{cid}: git: introducer_parent is not a parent of {intro}")
+            if str(record.get("bic_granularity") or "").upper() == "ATOMIC" and len(parents) > 1:
+                problems.append(f"{cid}: git: bic_granularity ATOMIC contradicts multi-parent merge commit {intro}")
 
-    return problems + check_marker_evidence(record, read_commit)
+            # Deterministic causal & identity accuracy checks
+            ai_mod = _load_ai_markers_module()
+            if ai_mod is not None:
+                author_hdr = _parse_header_value(headers, "author")
+                committer_hdr = _parse_header_value(headers, "committer")
+                commit_date = _parse_commit_date_iso(headers)
+                verdict = str(record.get("verdict") or "")
+
+                if verdict == "NOT_AI":
+                    pre_ai_ok, _ = check_pre_ai_era_boundary(record)
+                    if pre_ai_ok and commit_date and commit_date[:10] >= PRE_AI_ERA_CUTOFF:
+                        problems.append(
+                            f"{cid}: git: pre_ai_era_boundary contradicts commit {intro} date {commit_date[:10]} (>= {PRE_AI_ERA_CUTOFF})"
+                        )
+                    claimed_id = str(record.get("identity_class") or "").strip().upper().replace("-", "_")
+                    if claimed_id in NAMED_IDENTITIES:
+                        actual_id = ai_mod.classify_author_identity(author_hdr, commit_date=commit_date)
+                        if actual_id["identity_class"] == "AI_CODER_BOT":
+                            problems.append(
+                                f"{cid}: git: NOT_AI identity_class {claimed_id} contradicts AI coding agent author on {intro} ({actual_id.get('tool')})"
+                            )
+                        elif actual_id["identity_class"] == "PLACEHOLDER" and not (actual_id.get("email") or "").endswith(".test"):
+                            # Allow verified pre-AI boundary or extended identity recovery (Signed-off-by / committer / same-repo author)
+                            recovered_ok = pre_ai_ok and bool(commit_date and commit_date[:10] < PRE_AI_ERA_CUTOFF)
+                            if not recovered_ok:
+                                try:
+                                    import radar_git as _rg
+                                    ext_id = _rg.resolve_author_identity_extended(
+                                        repo,
+                                        {
+                                            "identity_class": actual_id["identity_class"],
+                                            "author": {"name": actual_id.get("name"), "email": actual_id.get("email"), "date": commit_date},
+                                            "committer": {"name": ai_mod._parse_identity_parts(committer_hdr)[0], "email": ai_mod._parse_identity_parts(committer_hdr)[1], "date": commit_date},
+                                            "message": message,
+                                        },
+                                    )
+                                    recovered_ok = ext_id["identity_class"] in NAMED_IDENTITIES
+                                except Exception:
+                                    recovered_ok = False
+                            if not recovered_ok:
+                                problems.append(
+                                    f"{cid}: git: placeholder author on {intro} cannot close as NOT_AI ({actual_id.get('reason')})"
+                                )
+                        elif claimed_id == "HUMAN_GH_NOREPLY" and "noreply" not in (actual_id.get("email") or "").lower():
+                            # Allow if extended identity recovered a GitHub noreply identity
+                            recovered_noreply = False
+                            try:
+                                import radar_git as _rg
+                                ext_id = _rg.resolve_author_identity_extended(
+                                    repo,
+                                    {
+                                        "identity_class": actual_id["identity_class"],
+                                        "author": {"name": actual_id.get("name"), "email": actual_id.get("email"), "date": commit_date},
+                                        "committer": {"name": ai_mod._parse_identity_parts(committer_hdr)[0], "email": ai_mod._parse_identity_parts(committer_hdr)[1], "date": commit_date},
+                                        "message": message,
+                                    },
+                                )
+                                recovered_noreply = ext_id["identity_class"] == "HUMAN_GH_NOREPLY"
+                            except Exception:
+                                recovered_noreply = False
+                            if not recovered_noreply:
+                                problems.append(
+                                    f"{cid}: git: identity_class HUMAN_GH_NOREPLY does not match author email on {intro}"
+                                )
+
+                if verdict in AI_VERDICTS:
+                    marker = record.get("ai_marker")
+                    if isinstance(marker, dict) and str(marker.get("state", "")).upper() == "PRESENT" and marker.get("source", "commit") == "commit":
+                        scanned = ai_mod.scan_commit(author=author_hdr, committer=committer_hdr, message=message, commit_date=commit_date)
+                        anachronistic = [h for h in scanned if h.get("date_plausible") is False]
+                        plausible_attr = [h for h in scanned if h.get("attributable")]
+                        if anachronistic and not plausible_attr:
+                            problems.append(
+                                f"{cid}: git: ai_marker on {intro} is anachronistic ({anachronistic[0].get('warning')})"
+                            )
+                    if isinstance(record.get("universal_ai_squash"), dict):
+                        try:
+                            import radar_git as _rg
+                            a_name, a_email = ai_mod._parse_identity_parts(author_hdr)
+                            c_name, c_email = ai_mod._parse_identity_parts(committer_hdr)
+                            scanned_u = ai_mod.scan_commit(author=author_hdr, committer=committer_hdr, message=message, commit_date=commit_date)
+                            sq = _rg.analyze_squash_commit({
+                                "parents": parents,
+                                "subject": message.splitlines()[0] if message else "",
+                                "message": message,
+                                "author": {"name": a_name, "email": a_email, "date": commit_date},
+                                "committer": {"name": c_name, "email": c_email, "date": commit_date},
+                                "identity_class": ai_mod.classify_author_identity(author_hdr, commit_date=commit_date)["identity_class"],
+                                "attributable_markers": [h for h in scanned_u if h.get("attributable")],
+                                "trailers": [],
+                            })
+                            if not sq["universal_ai_coverage"]:
+                                problems.append(
+                                    f"{cid}: git: universal_ai_squash on {intro} is not supported by universal member AI coverage ({sq['member_blocks_with_ai']}/{sq['member_blocks_count']})"
+                                )
+                        except Exception:
+                            pass
+                    # Reject commits that exclusively touch non-attributable repo AI config files (e.g. CLAUDE.md, .cursorrules)
+                    try:
+                        dt_proc = subprocess.run(
+                            ["git", "--no-replace-objects", "-C", str(repo), "diff-tree", "-r", "--root",
+                             "--no-commit-id", "--name-only", intro],
+                            capture_output=True, text=True, timeout=15, env=env,
+                        )
+                        if dt_proc.returncode == 0:
+                            changed_files = [ln.strip() for ln in dt_proc.stdout.splitlines() if ln.strip()]
+                            if changed_files and all(ai_mod.is_non_attributable_config_path(p) for p in changed_files):
+                                problems.append(
+                                    f"{cid}: git: introducer_sha {intro} only modifies non-attributable repo AI config files ({changed_files})"
+                                )
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+
+    for fix_field in ("fix_sha", "direct_fix_sha", "atomic_repair_sha"):
+        fix_sha = record.get(fix_field)
+        if fix_sha:
+            read_commit(fix_sha)
+            if intro and fix_sha == intro:
+                problems.append(f"{cid}: git: introducer_sha equals {fix_field} ({intro})")
+
+    def read_notes(sha: str) -> str:
+        try:
+            refs_proc = subprocess.run(
+                ["git", "--no-replace-objects", "-C", str(repo), "for-each-ref", "--format=%(refname)", "refs/notes"],
+                capture_output=True, text=True, timeout=10, env=env,
+            )
+            if refs_proc.returncode != 0:
+                return ""
+            chunks: list[str] = []
+            for ref in refs_proc.stdout.splitlines():
+                ref = ref.strip()
+                if not ref:
+                    continue
+                n_proc = subprocess.run(
+                    ["git", "--no-replace-objects", "-C", str(repo), "notes", f"--ref={ref}", "show", sha],
+                    capture_output=True, text=True, timeout=10, env=env,
+                )
+                if n_proc.returncode == 0 and n_proc.stdout.strip():
+                    chunks.append(n_proc.stdout)
+            return "\n".join(chunks)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    return problems + check_marker_evidence(record, read_commit, read_notes=read_notes)
 
 
-def check_marker_evidence(record: dict, read_commit=None) -> list[str]:
+def check_marker_evidence(record: dict, read_commit=None, *, read_notes=None) -> list[str]:
     """Check marker bindings and, when a checkout is supplied, the quoted commit text."""
     cid = str(record.get("class_id") or "?")
     intro = record.get("introducer_sha")
     problems = []
-    if record.get("protocol_version") == CURRENT_PROTOCOL and record.get("verdict") in AI_VERDICTS and record.get("ai_on_bic") is not True:
+    if contract_version(record) >= CURRENT_CONTRACT and record.get("verdict") in AI_VERDICTS and record.get("ai_on_bic") is not True:
         problems.append(f"{cid}: ai_on_bic must be true for a current AI attribution")
     for field in ("ai_marker", "fix_ai_marker"):
         marker = record.get(field)
@@ -690,7 +1068,9 @@ def check_marker_evidence(record: dict, read_commit=None) -> list[str]:
             headers, _, message = raw.partition("\n\n")
             identity = "\n".join(line for line in headers.splitlines() if line.startswith(("author ", "committer ")))
             if quote not in identity and quote not in message:
-                problems.append(f"{cid}: git: {field} quote is absent from commit {sha}")
+                note_text = read_notes(sha) if read_notes is not None else ""
+                if not note_text or quote not in note_text:
+                    problems.append(f"{cid}: git: {field} quote is absent from commit {sha}")
     return problems
 
 
@@ -715,19 +1095,97 @@ def check_path(path: Path, strict: bool = False, repo: Path | None = None) -> li
     return [f"{path}: {item}" for item in check_text(text, strict, repo)]
 
 
+def schema_spec() -> dict:
+    """Machine-readable audit record contract generated directly from the live gate constants."""
+    return {
+        "protocol_version": CURRENT_PROTOCOL,
+        "verdicts": {
+            "closed": sorted(CLOSED),
+            "ai": sorted(AI_VERDICTS),
+            "open": sorted(OPEN),
+        },
+        "vocabularies": {
+            "advisory_disposition": sorted(DISPOSITIONS),
+            "dead_dispositions": sorted(DEAD_DISPOSITIONS),
+            "bic_granularity": sorted(GRANULARITIES),
+            "landing_basis": sorted(LANDING_BASIS),
+            "fix_granularity": sorted(FIX_GRANULARITIES),
+            "ai_marker.state": sorted(MARKER_STATES),
+            "fix_ai_marker.state": sorted(FIX_MARKER_STATES),
+            "false_positive_ground": sorted(FP_GROUNDS),
+            "false_positive_ground_legacy_rejected": ["EVIDENCE_INSUFFICIENT"],
+            "identity_class": sorted(IDENTITY_CLASSES),
+            "identity_class_named_threshold": sorted(NAMED_IDENTITIES),
+            "disclosure_convention": sorted(DISCLOSURE_STATES),
+            "pre_ai_era_boundary.evidence_type": sorted(PRE_AI_EVIDENCE_TYPES),
+            "no_bic_reason": sorted(NO_BIC_REASONS),
+            "evidence_gap_category": sorted(EVIDENCE_GAP_CATEGORIES),
+            "withdrawal_review.assessment": ["claim_refuted", "identifier_only", "undetermined"],
+            "marker.source": ["commit", "first_party"],
+        },
+        "required_fields": {
+            "all_strict": [
+                "class_id", "protocol_version", "verdict", "advisory_ids",
+                "advisory_disposition", "advisory_aliases", "fix_ai_marker",
+            ],
+            "non_false_positive": [
+                "impact.affected", "impact.prerequisites", "impact.effect",
+                "bic_granularity", "fix_granularity",
+                "prose (one of reasoning, bug_semantics, evidence, flaw_origin)",
+            ],
+            "closed": ["flip_condition"],
+            "ai_verdicts": ["introducer_sha (40-hex)", "ai_on_bic (true)", "ai_marker (PRESENT, sha == introducer_sha, exact quote)"],
+            "not_ai": ["identity_class (HUMAN or HUMAN_GH_NOREPLY)", "disclosure_convention", "ai_marker (ABSENT or ANNOTATION_ONLY)"],
+            "false_positive": [
+                "false_positive_ground", "introducer_sha=null", "bic_granularity=null",
+                "fix_sha=null", "fix_granularity=null", "ai_on_bic omitted/null",
+                "no PRESENT ai_marker or fix_ai_marker",
+            ],
+            "open_gap": ["remaining_gap", "ai_marker (non-null, e.g. {\"state\": \"UNKNOWN\"})"],
+            "dead_alias": ["withdrawal_review[UPPER_ID] with issuer, date (ISO or null), reason, replaced_by, assessment, case_effect, sources[{url, sha256}]"],
+            "conditional": {
+                "SQUASH_DECOMPOSED": ["decomposed_shas (40-hex list)", "landing_commit (40-hex) or landing_note (>=20 chars)"],
+                "AGGREGATE_MEMBERS_UNREACHABLE": ["decomposition_probe (>=20 chars)"],
+                "NON_GIT_BOUNDARY": ["introducer_sha=null"],
+                "ATOMIC": ["landing_commit != introducer_sha (use null when on default branch)"],
+                "CARRIER_BUNDLE": ["atomic_repair_sha (40-hex)"],
+                "NO_FIX_OBJECT": ["unpatched.confirmed=true", "unpatched.potential_fix.approach", "unpatched.potential_fix.rationale", "fix_sha=null"],
+                "present_fix_ai_marker_on_non_ai": ["ai_admissibility"],
+                "first_party_marker": ["url (https://...)", "ai_admissibility"],
+            },
+        },
+        "typed_optional_fields": {
+            "affected_versions": "list[str]",
+            "fixed_versions": "list[str]",
+            "minimum_fix_set": "list[40-hex sha]",
+            "fix_shas": "list[40-hex sha]",
+            "residual_triage": {"decision": "NOT-RESIDUAL", "basis": "str (>=20 chars)"},
+            "pre_ai_era_boundary": {"earliest_observed_date": "ISO date < 2022-06-01", "evidence_type": "PRE_AI_EVIDENCE_TYPES", "basis": "str (>=20 chars)"},
+            "universal_ai_squash": {"member_count": "int (>=2)", "ai_marked_members": "int (== member_count)", "quote": "str"},
+            "no_bic_reason": "EXTERNAL_REGISTRY_COMPROMISE | NON_SOURCE_ARTIFACT_TAMPERING",
+            "evidence_gap_category": "one of EVIDENCE_GAP_CATEGORIES (open verdicts only)",
+        },
+        "verdict_rules": VERDICT_RULES_TEXT,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Fact gates for a causal-research record')
     parser.add_argument("paths", nargs="*", type=Path)
     parser.add_argument("--stdin", action="store_true")
+    parser.add_argument("--schema", action="store_true", help="print the machine-readable record contract and exit")
     parser.add_argument("--repo", type=Path, help="verify commit marker quotes and parent links in this local clone (no fetch)")
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="also check the current audit-contract fields (radar-audit references/record.md)",
+        help="also check the current audit-contract fields",
     )
     args = parser.parse_args()
+    if args.schema:
+        print(json.dumps(schema_spec(), indent=2, sort_keys=True))
+        return 0
     if not args.stdin and not args.paths:
-        parser.error("supply record paths or --stdin")
+        parser.error("supply record paths, --stdin, or --schema")
     problems: list[str] = []
     if args.stdin:
         problems.extend(check_text(sys.stdin.read(), args.strict, args.repo))

@@ -129,7 +129,7 @@ export function getCaseHeadline(item: FindingRow): string {
   );
   if (summary) return summary;
   const generic = /^(summary|details|description|overview):?$/i;
-  const cjk = /[\u4e00-\u9fff]/;
+  const cjk = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
   const first = stripMarkdown(item.description)
     .split("\n")
     .map((line) => line.trim())

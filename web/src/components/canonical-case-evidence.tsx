@@ -52,7 +52,7 @@ function commitUrl(repository: string | null, sha: string): string | null {
   return repository ? `https://github.com/${repository}/commit/${sha}` : null;
 }
 
-function commitSource(
+export function commitSource(
   value: string | null | undefined,
   fallbackRepository: string | null,
   fallbackSha: string,
@@ -128,7 +128,7 @@ function whatWentWrong(item: ResearchCase): string {
   );
 }
 
-function cardStepTitle(
+export function cardStepTitle(
   step: { readonly title: string } | undefined,
   fallback: string,
 ): string {
@@ -158,7 +158,7 @@ function rootCauseTitle(item: ResearchCase): string {
   );
 }
 
-function fixAuthorship(item: ResearchCase): string {
+export function fixAuthorship(item: ResearchCase): string {
   const record = item.fix_authorship;
   if (!record) return "Fix authorship not yet analyzed";
   const authors = [...new Set(record.fixes.map((fix) => fix.author.name))].join(", ");

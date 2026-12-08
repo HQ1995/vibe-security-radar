@@ -1,0 +1,25 @@
+name: Offline Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  offline-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest httpx hypothesis
+      - name: Run offline unit tests
+        run: python -m pytest -q
+      - name: Run repository hygiene lint
+        run: python scripts/repo_lint.py
+      - name: Run offline site preflight
+        run: python scripts/site_preflight.py
+      - name: Run ledger envelope gate
+        run: python scripts/audit_envelope.py

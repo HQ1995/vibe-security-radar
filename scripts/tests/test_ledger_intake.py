@@ -504,6 +504,74 @@ class IntakeTests(unittest.TestCase):
         )
         self.assertEqual((args.command, args.file, args.actor), ("intake", self.file, "leader"))
 
+    def test_osv_source_aliases_validated_natively(self):
+        osv = {
+            "id": "GHSA-2345-6789-cfgh",
+            "aliases": ["CVE-2026-10001", "PYSEC-2026-1"],
+            "published": "2026-09-01T00:00:00Z",
+        }
+        path = self.root / "osv.json"
+        path.write_text(json.dumps([osv]))
+        ids = {"GHSA-2345-6789-CFGH", "CVE-2026-10001"}
+        row = {
+            "class_id": store.intake_class_id(ids),
+            "status": "UNANALYZED",
+            "advisory_ids": ["CVE-2026-10001", "GHSA-2345-6789-CFGH"],
+            "repo": "acme/product",
+            "source_intake": {
+                "window": {"start": "2025-05-01T00:00:00Z", "end": "2026-12-08T12:00:00Z"},
+                "delta_sha256": "d" * 64,
+                "records": [{
+                    "path": str(path),
+                    "pointer": "/0",
+                    "sha256": store.sha256(json.dumps(osv, sort_keys=True, separators=(",", ":"), ensure_ascii=False)),
+                }],
+                "repository_mapping": {"repository": "acme/product", "basis": "osv reviewed advisory"},
+            },
+        }
+        store.validate_intake_row(row, {})
+        bad = dict(osv, aliases="CVE-2026-10001")
+        bad_path = self.root / "bad_osv.json"
+        bad_path.write_text(json.dumps([bad]))
+        bad_row = deepcopy(row)
+        bad_row["source_intake"]["records"][0] = {
+            "path": str(bad_path),
+            "pointer": "/0",
+            "sha256": store.sha256(json.dumps(bad, sort_keys=True, separators=(",", ":"), ensure_ascii=False)),
+        }
+        with self.assertRaisesRegex(ValueError, "source aliases must be a nullable array"):
+            store.validate_intake_row(bad_row, {})
+
+    def test_cvelist_v5_source_validated_natively(self):
+        cve5 = {
+            "dataType": "CVE_RECORD",
+            "dataVersion": "5.1",
+            "cveMetadata": {
+                "cveId": "CVE-2026-10002",
+                "state": "PUBLISHED",
+                "datePublished": "2026-09-10T00:00:00Z",
+            },
+        }
+        path = self.root / "cve5.json"
+        path.write_text(json.dumps([cve5]))
+        row = {
+            "class_id": store.intake_class_id({"CVE-2026-10002"}),
+            "status": "UNANALYZED",
+            "advisory_ids": ["CVE-2026-10002"],
+            "repo": "acme/product",
+            "source_intake": {
+                "window": {"start": "2025-05-01T00:00:00Z", "end": "2026-12-08T12:00:00Z"},
+                "delta_sha256": "d" * 64,
+                "records": [{
+                    "path": str(path),
+                    "pointer": "/0",
+                    "sha256": store.sha256(json.dumps(cve5, sort_keys=True, separators=(",", ":"), ensure_ascii=False)),
+                }],
+                "repository_mapping": {"repository": "acme/product", "basis": "cvelistV5 commit reference"},
+            },
+        }
+        store.validate_intake_row(row, {})
+
 
 if __name__ == "__main__":
     unittest.main()

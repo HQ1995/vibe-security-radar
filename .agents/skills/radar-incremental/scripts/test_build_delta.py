@@ -471,6 +471,24 @@ class IntakeChecks(unittest.TestCase):
         self.assertEqual(row["class_id"], prior[0]["class_id"])
         self.assertTrue(row["all_sources_retired"])
 
+    def test_corroborated_repo_excludes_poc_dumps_and_captures_reviewed_at(self):
+        adv = self.global_advisory(
+            type="reviewed",
+            github_reviewed_at="2026-09-05T00:00:00Z",
+            source_code_location="https://github.com/Guard-Core/guard-core",
+            references=[
+                "https://github.com/xyh4ck/iot_poc/blob/main/poc.md",
+                "https://github.com/rennf93/guard-core/security/advisories/GHSA-2345-6789-cfgh",
+                "https://github.com/Guard-Core/guard-core/commit/" + "a" * 40,
+            ],
+        )
+        rec = normalize(adv, "github", "raw", "/0")
+        self.assertEqual(rec.github_reviewed_at, "2026-09-05T00:00:00Z")
+        self.assertEqual(rec.corroborated_product_repository, "https://github.com/Guard-Core/guard-core")
+        self.assertNotIn("https://github.com/xyh4ck/iot_poc", rec.repo_candidates)
+        comp = reconcile([rec], [], [], {})[0]
+        self.assertEqual(comp["corroborated_product_repositories"], ["https://github.com/Guard-Core/guard-core"])
+
 
 if __name__ == "__main__":
     unittest.main()

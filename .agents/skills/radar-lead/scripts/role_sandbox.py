@@ -20,11 +20,18 @@ def role_paths(scratch, out):
     for path in (out, scratch):
         if path.resolve() != path or not path.is_dir():
             raise ValueError(f"role directory missing or redirected: {path}")
-        for base, _, files in os.walk(path):
+        for base, dirs, files in os.walk(path):
+            for name in dirs:
+                entry = Path(base) / name
+                if entry.is_symlink():
+                    raise ValueError(f"directory symlink in writable directory: {entry}")
             for name in files:
-                info = (Path(base) / name).lstat()
+                entry = Path(base) / name
+                info = entry.lstat()
                 if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
                     raise ValueError(f"special file in writable directory: {path}")
+                if stat.S_ISLNK(info.st_mode) and not entry.resolve().is_relative_to(case.resolve()):
+                    raise ValueError(f"symlink outside case directory: {entry}")
                 if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
                     raise ValueError(f"cannot grant write access to a hard-linked file in {path}")
     return scratch, out
@@ -67,10 +74,20 @@ def command(runtime, scratch, out, executable):
     if out.name in sealed:
         raise ValueError("role is sealed")
     binary = Path(shutil.which(executable) or executable).resolve(strict=True)
+    cache = scratch / ".cache"
     args = ["bwrap", "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid",
             "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--clearenv",
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
             "--setenv", "HOME", "/run/radar", "--setenv", "CODEX_HOME", "/run/radar/.codex",
+            "--setenv", "XDG_CACHE_HOME", str(cache),
+            "--setenv", "GOPATH", str(cache / "go"),
+            "--setenv", "GOMODCACHE", str(cache / "go" / "pkg" / "mod"),
+            "--setenv", "npm_config_cache", str(cache / "npm"),
+            "--setenv", "npm_config_prefix", str(cache / "npm-prefix"),
+            "--setenv", "PIP_CACHE_DIR", str(cache / "pip"),
+            "--setenv", "UV_CACHE_DIR", str(cache / "uv"),
+            "--setenv", "GIT_CONFIG_GLOBAL", "/dev/null",
+            "--setenv", "GIT_CONFIG_NOSYSTEM", "1",
             "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8",
             "--bind", str(runtime), "/run/radar"]
 

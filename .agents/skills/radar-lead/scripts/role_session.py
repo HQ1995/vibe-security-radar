@@ -37,20 +37,55 @@ CHECKPOINT_NOTE = (
 
 
 class Watch:
-    def __init__(self, loop_limit: int):
-        self.loop_limit = loop_limit
+    def __init__(self, loop_limit: int, max_tokens: int = 0):
+        raw_limit = int(loop_limit)
+        self.loop_limit = max(2, raw_limit) if raw_limit > 0 else 0
+        self.max_tokens = max(0, int(max_tokens))
         self.last = None
         self.repeats = 0
+        self.history: list[str] = []
         self.thread = None
         self.loop = None
+        self.usage: dict[str, int] = {
+            "input_tokens": 0,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+            "total_tokens": 0,
+        }
+        self.token_budget_exceeded: dict[str, int] | None = None
+
+    def _record_usage(self, event: dict) -> None:
+        usage = (
+            event.get("usage")
+            or (event.get("response") or {}).get("usage")
+            or (event.get("item") or {}).get("usage")
+        )
+        if not isinstance(usage, dict):
+            return
+        in_tok = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        details = usage.get("input_tokens_details") or {}
+        cached_tok = int(usage.get("cached_input_tokens") or (details.get("cached_tokens") if isinstance(details, dict) else 0) or 0)
+        out_tok = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        tot_tok = int(usage.get("total_tokens") or (in_tok + out_tok))
+        if in_tok <= 0 and out_tok <= 0 and tot_tok <= 0:
+            return
+        self.usage["input_tokens"] += max(0, in_tok)
+        self.usage["cached_input_tokens"] += max(0, cached_tok)
+        self.usage["output_tokens"] += max(0, out_tok)
+        self.usage["total_tokens"] += max(0, tot_tok)
+        if self.max_tokens > 0 and self.usage["total_tokens"] >= self.max_tokens and self.token_budget_exceeded is None:
+            self.token_budget_exceeded = {"used": self.usage["total_tokens"], "limit": self.max_tokens}
 
     def feed(self, line: str) -> None:
         try:
             event = json.loads(line)
         except ValueError:
             return
+        if not isinstance(event, dict):
+            return
         if event.get("type") == "thread.started":
             self.thread = event.get("thread_id")
+        self._record_usage(event)
         item = event.get("item") or {}
         if event.get("type") != "item.started" or item.get("type") not in ("command_execution", "mcp_tool_call"):
             return
@@ -58,8 +93,28 @@ class Watch:
                           item.get("arguments")], sort_keys=True)
         self.repeats = self.repeats + 1 if key == self.last else 1
         self.last = key
-        if self.repeats >= self.loop_limit and self.loop is None:
+        self.history.append(key)
+        max_hist = max(32, self.loop_limit * 4)
+        if len(self.history) > max_hist:
+            self.history = self.history[-max_hist:]
+        if self.loop_limit > 0 and self.repeats >= self.loop_limit and self.loop is None:
             self.loop = {"repeats": self.repeats, "call": item.get("command") or item.get("tool")}
+            return
+        # Detect short alternating cycles (period 2 or 3, e.g., A-B-A-B-...) repeating loop_limit // 2 full times.
+        if self.loop is None and self.loop_limit >= 4:
+            min_cycles = max(3, self.loop_limit // 2)
+            for period in (2, 3):
+                span = period * min_cycles
+                if len(self.history) >= span:
+                    tail = self.history[-span:]
+                    unit = tail[:period]
+                    if len(set(unit)) > 1 and all(tail[i] == unit[i % period] for i in range(span)):
+                        self.loop = {
+                            "repeats": min_cycles,
+                            "period": period,
+                            "call": item.get("command") or item.get("tool"),
+                        }
+                        return
 
 
 def missing(out: Path, required: list[str]) -> list[str]:
@@ -88,6 +143,8 @@ def run(argv, prompt, events, log, watch, deadline, stop, checkpoint=None):
                     reason = "timeout"
                 elif watch.loop:
                     reason = "loop"
+                elif watch.token_budget_exceeded:
+                    reason = "token_budget"
                 elif checkpoint and now > checkpoint[0] and checkpoint[1]():
                     reason = "checkpoint"
                 if reason:
@@ -102,7 +159,7 @@ def run(argv, prompt, events, log, watch, deadline, stop, checkpoint=None):
         code = proc.wait()
     if stop.exists():
         return 1, "stopped"
-    return {"timeout": 124, "loop": 125, "checkpoint": 126, "stopped": 1}.get(reason, code), reason
+    return {"timeout": 124, "loop": 125, "checkpoint": 126, "token_budget": 127, "stopped": 1}.get(reason, code), reason
 
 
 def main(args_list=None) -> int:
@@ -114,6 +171,7 @@ def main(args_list=None) -> int:
     parser.add_argument("--checkpoint-minutes", type=float, default=CHECKPOINT_MINUTES)
     parser.add_argument("--timeout", type=float, default=TIMEOUT_SECONDS)
     parser.add_argument("--loop-limit", type=int, default=LOOP_LIMIT)
+    parser.add_argument("--max-tokens", type=int, default=0, help="optional hard total-token circuit breaker (0 disables)")
     parser.add_argument("--codex", default="codex")
     args = parser.parse_args(args_list)
     prompt = sys.stdin.read()
@@ -126,7 +184,7 @@ def main(args_list=None) -> int:
     start = time.time()
     deadline = start + args.timeout
     status = {"model": args.model, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start))}
-    watch = Watch(args.loop_limit)
+    watch = Watch(args.loop_limit, max_tokens=args.max_tokens)
     case = args.out.parent
     stop = case.parent / "STOP"
     draft_checkpoint = (args.require == ["REPORT.md", "record.json"]
@@ -137,7 +195,7 @@ def main(args_list=None) -> int:
 
     tail = ["-c", "sandbox_workspace_write.writable_roots=" + json.dumps([str(args.out)]),
             "-m", args.model, "--json", "--output-last-message", str(reply)]
-    with TemporaryDirectory(prefix="radar-runtime-", dir="/tmp") as temp:
+    with TemporaryDirectory(prefix="radar-runtime-") as temp:
         runtime = Path(temp)
         role_sandbox.gateway_config(runtime)
 
@@ -155,7 +213,8 @@ def main(args_list=None) -> int:
                 note = CHECKPOINT_NOTE.format(minutes=int(args.checkpoint_minutes), missing=", ".join(gone))
                 code, reason = run(launch("exec", "resume", *CODEX_FLAGS, *tail, watch.thread, "-"),
                                    note, events, log, watch, deadline, stop)
-    status.update(exit=code, reason=reason or None, loop=watch.loop, thread=watch.thread,
+    status.update(exit=code, reason=reason or None, loop=watch.loop, token_budget=watch.token_budget_exceeded,
+                  usage=watch.usage, thread=watch.thread,
                   minutes=round((time.time() - start) / 60, 1), missing=missing(args.out, args.require))
     with NamedTemporaryFile(mode="w", dir=args.scratch, delete=False) as output:
         output.write(json.dumps(status, indent=1) + "\n")

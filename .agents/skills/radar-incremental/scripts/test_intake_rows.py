@@ -3,20 +3,26 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from intake_rows import admissible, digest, select
+from intake_rows import admissible, admissible_high_recall, digest, select
 
 WINDOW = {"start": "2026-10-01T00:00:00Z", "end": "2026-10-08T00:00:00Z", "inclusive": True}
 
 
 def component(cid, identity="NEW_TO_UNIVERSE", repos=("https://github.com/o/p",), published="2026-10-02T00:00:00Z",
-              prior=()):
-    record = {"source": "github", "source_id": "GHSA-2345-6789-CFGH", "retired": False, "published": published,
+              prior=(), corroborated=None, reviewed_at=None, routing="PRODUCT_SOURCE_REVIEW", source="github"):
+    record = {"source": source, "source_id": "GHSA-2345-6789-CFGH", "retired": False, "published": published,
+              "github_reviewed_at": reviewed_at,
               "path": "/capture/ghsa-reviewed-0000.body", "pointer": "/0", "sha256": "0" * 64,
               "reviewed_product_repository": repos[0] if repos else None,
+              "corroborated_product_repository": (corroborated[0] if corroborated else (repos[0] if repos else None)),
+              "corroboration_basis": "github_reviewed_same_repo_advisory",
+              "corroboration_reference": (repos[0] + "/security/advisories/GHSA-2345-6789-cfgh") if repos else None,
               "product_mapping_reference": (repos[0] + "/security/advisories/GHSA-2345-6789-cfgh") if repos else None}
-    return {"class_id": cid, "identity": identity, "routing": "PRODUCT_SOURCE_REVIEW", "public_ids": ["GHSA-2345-6789-CFGH"],
+    return {"class_id": cid, "identity": identity, "routing": routing, "public_ids": ["GHSA-2345-6789-CFGH"],
             "ledger_class_ids": [], "occupancy": [], "source_capture_conflicts": [], "all_sources_retired": False,
-            "reviewed_product_repositories": list(repos), "prior_universe_class_ids": list(prior),
+            "reviewed_product_repositories": list(repos),
+            "corroborated_product_repositories": list(corroborated) if corroborated is not None else list(repos),
+            "prior_universe_class_ids": list(prior),
             "source_records": [record]}
 
 
@@ -56,6 +62,52 @@ class AdmissionChecks(unittest.TestCase):
         self.assertEqual(new["source_intake"]["repository_mapping"]["repository"], "o/p")
         self.assertNotIn("prior_identity", new["source_intake"])
         self.assertEqual(precursor["source_intake"]["prior_identity"]["line"], 2)
+
+    def test_high_recall_recovers_cross_window_promotion_and_rejects_pre_floor(self):
+        # Advisory published in prior window, promoted to reviewed in current window
+        promoted = component(
+            "alias-promoted",
+            identity="EXISTING_UNIVERSE_NOT_IN_LEDGER",
+            published="2026-09-20T00:00:00Z",
+            reviewed_at="2026-10-03T00:00:00Z",
+            prior=["alias-promoted"],
+        )
+        self.assertFalse(admissible(promoted, WINDOW))
+        self.assertTrue(admissible_high_recall(promoted, WINDOW))
+
+        # Advisory published before 2025-05-01 floor must always be rejected
+        too_old = component(
+            "alias-too-old",
+            published="2025-04-30T23:59:59Z",
+            reviewed_at="2026-10-03T00:00:00Z",
+        )
+        self.assertFalse(admissible_high_recall(too_old, WINDOW))
+
+        # Corroborated unreviewed GHSA / NVD with commit proof is admissible in high-recall mode
+        unreviewed = component(
+            "alias-unrev",
+            repos=(),
+            corroborated=("https://github.com/o/p",),
+            routing="REPOSITORY_DISCOVERY",
+            source="nvd",
+        )
+        unreviewed["source_records"][0]["corroboration_basis"] = "nvd_commit_or_pr_reference"
+        self.assertFalse(admissible(unreviewed, WINDOW))
+        self.assertTrue(admissible_high_recall(unreviewed, WINDOW))
+
+        # Off-ledger precursor join (NVD + GHSA precursors) resolved cleanly in high-recall mode
+        joined = component(
+            "alias-joined",
+            identity="EXISTING_UNIVERSE_NOT_IN_LEDGER",
+            routing="IDENTITY_CONFLICT",
+            prior=["alias-p1", "alias-p2"],
+        )
+        self.assertFalse(admissible(joined, WINDOW))
+        self.assertTrue(admissible_high_recall(joined, WINDOW))
+
+        # Retired advisory must always be rejected even in high-recall mode
+        retired = {**component("alias-retired"), "all_sources_retired": True}
+        self.assertFalse(admissible_high_recall(retired, WINDOW))
 
 
 if __name__ == "__main__":

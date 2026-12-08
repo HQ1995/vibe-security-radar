@@ -382,3 +382,198 @@ def test_artifact_verifies_digests_and_finds_members(tmp_path, monkeypatch):
                     "--dest", str(dest), "--glob", "*/.cargo_vcs_info.json")["result"]["versions"][0]["files"][0]
     assert crate_row["digest_ok"] and crate_row["published"] == "2026-07-10T15:16:37Z"
     assert crate_row["glob_matches"] == ["demo-crate-0.2.6/.cargo_vcs_info.json"]
+
+
+def test_parent_diff_detects_renames_and_config_only_commits(tmp_path):
+    repo = init(tmp_path)
+    commit(repo, {"src/old.py": "def parse(x):\n    return eval(x)\n"}, "origin")
+    g(repo, "mv", "src/old.py", "src/new.py")
+    moved = commit(repo, message="refactor: move parser")
+    diff_move = run(tmp_path, "parent-diff", "--repo", str(repo), moved)["result"]["comparisons"][0]
+    assert any(r["old_path"] == "src/old.py" and r["new_path"] == "src/new.py" and r["similarity"] == 100 for r in diff_move["renames"])
+    assert diff_move["only_non_attributable_config_paths"] is False
+
+    cfg = commit(repo, {"CLAUDE.md": "# Instructions\n", ".cursorrules": "strict\n"}, "chore: add agent docs")
+    diff_cfg = run(tmp_path, "parent-diff", "--repo", str(repo), cfg)["result"]["comparisons"][0]
+    assert diff_cfg["only_non_attributable_config_paths"] is True
+
+
+def test_disclosure_convention_and_verify_bic_catch_all_fp_traps(tmp_path):
+    repo = init(tmp_path)
+
+    def dated_commit(files, message, when, author_name="Ada Human", author_email="ada@example.org"):
+        for path, text in files.items():
+            target = repo / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        g(repo, "add", "-A")
+        env = {
+            **BASE_ENV,
+            "GIT_AUTHOR_NAME": author_name, "GIT_AUTHOR_EMAIL": author_email,
+            "GIT_COMMITTER_NAME": author_name, "GIT_COMMITTER_EMAIL": author_email,
+            "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when,
+        }
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", "-m", message], check=True, env=env)
+        return g(repo, "rev-parse", "HEAD")
+
+    # 1. Pre-AI-era commit (2020)
+    old_bic = dated_commit({"app.py": "def run(x): return eval(x)\n"}, "feat: initial eval", "2020-05-01T12:00:00+0000")
+    dc_none = run(tmp_path, "disclosure-convention", "--repo", str(repo), "--commit", old_bic)["result"]
+    assert dc_none["disclosure_convention"] == "CONVENTION_NOT_OBSERVED"
+
+    # 2. Policy file commit (CONFIG_ONLY_COMMIT + POLICY_MENTIONS_AI)
+    cfg_sha = dated_commit({"CLAUDE.md": "Use strict review.\n"}, "docs: add CLAUDE.md", "2025-06-01T12:00:00+0000")
+    dc_pol = run(tmp_path, "disclosure-convention", "--repo", str(repo), "--commit", cfg_sha)["result"]
+    assert dc_pol["disclosure_convention"] == "POLICY_MENTIONS_AI" and "CLAUDE.md" in dc_pol["policy_files"]
+    v_cfg = run(tmp_path, "verify-bic", "--repo", str(repo), cfg_sha)["result"]
+    assert "CONFIG_ONLY_COMMIT" in {t["code"] for t in v_cfg["fp_traps"]}
+
+    # 3. Pure rename + AI fix (FIX_ONLY_AI_MARKER + PURE_RENAME_OR_MOVE + UNRELEASED_VULNERABLE_WINDOW)
+    (repo / "pkg").mkdir()
+    g(repo, "mv", "app.py", "pkg/app.py")
+    rename_sha = dated_commit({}, "refactor: move app", "2026-01-10T12:00:00+0000")
+    fix_sha = dated_commit(
+        {"pkg/app.py": "def run(x): return int(x)\n"},
+        "fix: block eval\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+        "2026-01-12T12:00:00+0000",
+    )
+    g(repo, "tag", "v1.0.0")  # Tag contains both rename_sha and fix_sha -> UNRELEASED_VULNERABLE_WINDOW
+
+    v_rename = run(tmp_path, "verify-bic", "--repo", str(repo), "--fix", fix_sha, rename_sha)["result"]
+    trap_codes = {t["code"] for t in v_rename["fp_traps"]}
+    assert {"PURE_RENAME_OR_MOVE", "FIX_ONLY_AI_MARKER", "UNRELEASED_VULNERABLE_WINDOW"} <= trap_codes
+    assert v_rename["disclosure"]["disclosure_convention"] == "CONVENTION_PRESENT_UNUSED"
+    assert v_rename["identity_class"] == "HUMAN"
+
+    # 4. Pre-AI-era + FIX_PREDATES_BIC + BIC_EQUALS_FIX + ANACHRONISTIC_MARKER
+    v_old = run(tmp_path, "verify-bic", "--repo", str(repo), old_bic)["result"]
+    assert "PRE_AI_ERA_COMMIT" in {t["code"] for t in v_old["fp_traps"]}
+
+    v_eq = run(tmp_path, "verify-bic", "--repo", str(repo), "--fix", fix_sha, fix_sha)["result"]
+    assert "BIC_EQUALS_FIX" in {t["code"] for t in v_eq["fp_traps"]}
+
+    v_rev = run(tmp_path, "verify-bic", "--repo", str(repo), "--fix", old_bic, fix_sha)["result"]
+    assert "FIX_PREDATES_BIC" in {t["code"] for t in v_rev["fp_traps"]}
+
+    anach = dated_commit(
+        {"pkg/anach.py": "x = 1\n"},
+        "feat: old\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+        "2023-01-01T12:00:00+0000",
+    )
+    v_anach = run(tmp_path, "verify-bic", "--repo", str(repo), anach)["result"]
+    assert "ANACHRONISTIC_MARKER" in {t["code"] for t in v_anach["fp_traps"]}
+
+    # 5. Merge carrier detection
+    g(repo, "switch", "-q", "-c", "side", old_bic)
+    dated_commit({"side.txt": "side\n"}, "side work", "2026-02-01T12:00:00+0000")
+    g(repo, "switch", "-q", "main")
+    g(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    merge_sha = g(repo, "rev-parse", "HEAD")
+    v_merge = run(tmp_path, "verify-bic", "--repo", str(repo), merge_sha)["result"]
+    assert "MERGE_CARRIER" in {t["code"] for t in v_merge["fp_traps"]}
+
+    # 6. carriers --reachable-only excludes dangling commits cleanly
+    tree = g(repo, "rev-parse", f"{fix_sha}^{{tree}}")
+    dangling = g(repo, "commit-tree", tree, "-m", "dangling")
+    blob = g(repo, "rev-parse", f"{fix_sha}:pkg/app.py")
+    reach_only = run(tmp_path, "carriers", "--repo", str(repo), "--blob", blob, "--reachable-only")["result"]
+    assert dangling not in {r["commit"] for r in reach_only["carriers"]}
+    assert fix_sha in {r["commit"] for r in reach_only["carriers"]}
+
+
+def test_git_session_commit_notes_merge_decomposition_and_no_patch(tmp_path):
+    repo = init(tmp_path)
+    base = commit(repo, {"app.py": "x = 1\n"}, "init")
+
+    # 1. Commit with clean message + Qwen Code attribution ONLY in refs/notes/ai-attribution
+    qwen_sha = commit(repo, {"qwen.py": "def run(): return 1\n"}, "feat: add runner")
+    g(repo, "notes", "--ref=refs/notes/ai-attribution", "add", "-m", "AI-Attribution: Qwen Code", qwen_sha)
+
+    # 2. Feature branch with AI commit merged via --no-ff
+    g(repo, "switch", "-q", "-c", "ai-feat", base)
+    member_sha = commit(
+        repo,
+        {"feat.py": "def unsafe(x): return eval(x)\n"},
+        "feat: eval helper\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+    )
+    g(repo, "switch", "-q", "main")
+    g(repo, "merge", "-q", "--no-ff", "-m", "Merge PR #99", "ai-feat")
+    merge_sha = g(repo, "rev-parse", "HEAD")
+
+    # Test persistent GitSession, commit_notes, ai_commit_index, disclosure_convention_fast
+    with rg.GitSession(repo) as sess:
+        qinfo = sess.commit_info(qwen_sha)
+        assert any(h["tool"] == "qwen_code" and h["attributable"] for h in qinfo["attributable_markers"])
+        assert any(n["ref"] == "refs/notes/ai-attribution" for n in qinfo["git_notes"])
+        _ts_list, entries = sess.ai_commit_index()
+        assert any(e["sha"] == member_sha for e in entries)
+        disc = sess.disclosure_convention_fast(qwen_sha, "2026-01-15T00:00:00Z")
+        assert disc["disclosure_convention"] == "CONVENTION_PRESENT_UNUSED"
+        assert len(disc["witness_commits"]) >= 1
+
+    # Test merge decomposition
+    members = rg.decompose_merge_members(repo, merge_sha, paths=["feat.py"])
+    assert len(members) == 1 and members[0]["sha"] == member_sha
+    assert any(h["tool"] == "claude_code" for h in members[0]["attributable_markers"])
+
+    # Test parent-diff --no-patch
+    pd_rec = run(tmp_path, "parent-diff", "--repo", str(repo), "--no-patch", member_sha)
+    comp = pd_rec["result"]["comparisons"][0]
+    assert pd_rec.get("raw", "") == ""
+    assert any(p["path"] == "feat.py" and p["changed"] for p in comp["paths"])
+
+
+def test_anti_attribution_policy_squash_analysis_and_extended_identity(tmp_path):
+    repo = init(tmp_path)
+    commit(
+        repo,
+        {
+            ".claude/settings.json": '{"includeCoAuthoredBy": false}\n',
+            "src/a.py": "x = 1\n",
+        },
+        "init",
+    )
+    pol = rg.detect_anti_attribution_policy(repo, ref="HEAD")
+    assert pol["suppressed"] is True
+    assert any(d["path"] == ".claude/settings.json" for d in pol["directives"])
+
+    # Universal AI squash vs mixed AI squash
+    univ = rg.analyze_squash_commit({
+        "parents": ["a" * 40],
+        "subject": "fix: guard routes (#12)",
+        "message": "fix: guard routes (#12)\n\n* part 1\n\nCo-authored-by: Claude <noreply@anthropic.com>\n\n* part 2\n\nCo-authored-by: Claude <noreply@anthropic.com>",
+        "committer": {"email": "noreply@github.com", "date": "2026-03-01T00:00:00Z"},
+        "author": {"name": "Ada", "email": "ada@corp.io", "date": "2026-03-01T00:00:00Z"},
+        "identity_class": "HUMAN",
+        "attributable_markers": [{"tool": "claude_code", "line": "Co-authored-by: Claude <noreply@anthropic.com>", "attributable": True}],
+        "trailers": [],
+    })
+    assert univ["universal_ai_coverage"] is True
+    assert univ["squash_kind"] == "UNIVERSAL_AI_SQUASH"
+
+    mixed = rg.analyze_squash_commit({
+        "parents": ["a" * 40],
+        "subject": "feat: bundle (#13)",
+        "message": "feat: bundle (#13)\n\n* part 1\n* part 2\n\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>",
+        "committer": {"email": "noreply@github.com", "date": "2026-03-01T00:00:00Z"},
+        "author": {"name": "Ada", "email": "ada@corp.io", "date": "2026-03-01T00:00:00Z"},
+        "identity_class": "HUMAN",
+        "attributable_markers": [{"tool": "github_copilot", "line": "Co-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>", "attributable": True}],
+        "trailers": [],
+    })
+    assert mixed["universal_ai_coverage"] is False
+    assert mixed["mixed_ai_human_squash"] is True
+    assert mixed["squash_kind"] == "MIXED_AI_SQUASH"
+
+    # Extended identity recovery via Signed-off-by trailer
+    ext = rg.resolve_author_identity_extended(repo, {
+        "identity_class": "PLACEHOLDER",
+        "author": {"name": "ada", "email": "ada@localhost", "date": "2026-03-01T00:00:00Z"},
+        "committer": {"name": "GitHub", "email": "noreply@github.com", "date": "2026-03-01T00:00:00Z"},
+        "message": "feat: helper\n\nSigned-off-by: Ada Lovelace <ada@gatech.edu>",
+    })
+    assert ext["identity_class"] == "HUMAN"
+    assert ext["resolved_via"] == "signed_off_by_trailer"
+
+
+

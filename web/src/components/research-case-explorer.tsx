@@ -11,6 +11,7 @@ import {
   causeCategoryLabel,
   formatContributionClass,
   getCaseHeadline,
+  severityLevel,
   type FindingRow,
   type ResearchLabels,
 } from "@/lib/research-format";
@@ -62,14 +63,16 @@ export function filterResearchCases<T extends FindingRow>(
     (item) =>
       (!terms.length ||
         terms.every((term) => searchableText(item, labels).includes(term))) &&
-      (!filters.cause || item.cause_category === filters.cause) &&
+      (!filters.cause ||
+        (item.cause_category ?? "other_ambiguous") === filters.cause) &&
       (!filters.contribution ||
         item.contribution_class === filters.contribution) &&
       (!filters.tool || aiToolLabel(item, labels) === filters.tool) &&
       (!filters.language ||
         item.repository_metadata.language === filters.language) &&
       (!filters.repository || item.repository === filters.repository) &&
-      (!filters.severity || (item.severity ?? "none") === filters.severity) &&
+      (!filters.severity ||
+        (severityLevel(item.severity) ?? "none") === filters.severity) &&
       (!filters.month ||
         (filters.month === "undated"
           ? !item.published_at
@@ -118,7 +121,7 @@ function subscribeToUrl(callback: () => void) {
   };
 }
 
-function parseUrlState(search: string) {
+export function parseUrlState(search: string) {
   const params = new URLSearchParams(search);
   const filters = { ...EMPTY_FILTERS };
   for (const key of FILTER_KEYS) {
@@ -154,7 +157,7 @@ function writeUrlState(
 
 const PAGE_SIZE = 20;
 
-function pageNumbers(page: number, count: number): (number | null)[] {
+export function pageNumbers(page: number, count: number): (number | null)[] {
   const wanted = new Set(
     [1, count, page - 1, page, page + 1].filter(
       (value) => value >= 1 && value <= count,
@@ -216,7 +219,7 @@ export function ResearchCaseExplorer({
   const start = (page - 1) * PAGE_SIZE;
   const visible = filtered.slice(start, start + PAGE_SIZE);
   const causes = unique(
-    cases.flatMap((item) => (item.cause_category ? [item.cause_category] : [])),
+    cases.map((item) => item.cause_category ?? "other_ambiguous"),
   );
   const contributions = unique(cases.map((item) => item.contribution_class));
   const tools = unique(cases.map((item) => aiToolLabel(item, labels)));
@@ -329,9 +332,9 @@ export function ResearchCaseExplorer({
   const facetCounts = {
     tool: count((item) => aiToolLabel(item, labels)),
     contribution: count((item) => item.contribution_class),
-    cause: count((item) => item.cause_category),
+    cause: count((item) => item.cause_category ?? "other_ambiguous"),
     language: count((item) => item.repository_metadata.language || null),
-    severity: count((item) => item.severity ?? "none"),
+    severity: count((item) => severityLevel(item.severity) ?? "none"),
   };
   const facets = selects
     .filter((select) => select.key in facetCounts)
