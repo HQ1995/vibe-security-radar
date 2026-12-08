@@ -1320,7 +1320,7 @@ def case_bundle(case, record):
     review = read(case / 'reviewer/review.json')
     collect('review', review['basis'], review['evidence'], review.get('source_locator'), case / 'reviewer')
     packed = radar_dossier.pack(record, findings)
-    if set(work) == set(CAUSAL_DIMENSIONS):
+    if set(CAUSAL_DIMENSIONS) <= set(work) and not (set(RESEARCH_FIELDS) - {'residual'} <= set(work)):
         packed['attribution_first'] = True
     return packed
 
