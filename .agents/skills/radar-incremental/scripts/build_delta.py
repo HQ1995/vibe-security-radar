@@ -340,7 +340,7 @@ def reconcile(records: list[SourceRecord], ledger: list[dict], universe: list[di
                 if holder not in holders:
                     holders.append(holder)
         repos = sorted({repo for record in values for repo in record.repo_candidates})
-        retired = [f"{source}:{sid}" for (source, sid), value in statuses[root].items() if value]
+        retired = sorted(f"{source}:{sid}" for (source, sid), value in statuses[root].items() if value)
         payload_changes = {
             f"{v.source}:{v.source_id}": (
                 "PRIOR_PAYLOAD_UNAVAILABLE" if (v.source, v.source_id) not in prior_hashes

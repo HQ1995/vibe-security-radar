@@ -55,10 +55,11 @@ def aliases(items):
 
 
 def source_receipt(case, role, item):
-    path = (case / role / item['path']).resolve(strict=True)
-    if not any(path.is_relative_to(root) for root in (case / 'inputs', case / role / 'evidence', case / role / 'checks')):
+    base = case.resolve()
+    path = (base / role / item['path']).resolve(strict=True)
+    if not any(path.is_relative_to(root) for root in (base / 'inputs', base / role / 'evidence', base / role / 'checks')):
         raise ValueError('a decisive receipt must refer to neutral input or retained role evidence')
-    if path in (case / 'inputs/README.md', case / 'inputs/SOURCES.json'):
+    if path in (base / 'inputs/README.md', base / 'inputs/SOURCES.json'):
         raise ValueError('the input index or assignment is not a primary source')
     if not path.is_file() or not path.stat().st_size or digest(path) != item['sha256']:
         raise ValueError(f'empty or changed source receipt {path.name}')
@@ -92,6 +93,23 @@ def validate_facts(case, info, facts):
                 raise ValueError(f'blind {key} must be one of {sorted(values)}')
     for pin in facts['evidence']:
         source_receipt(case, 'factcheck', pin)
+
+
+_VACUOUS_MISSING_FACT_RE = re.compile(
+    r"(?i)^\s*(?:none|null|n/?a|no\s+(?:decisive\s+)?fact(?:s)?\s+(?:is|are)\s+missing\b"
+    r"|no\s+missing\s+(?:decisive\s+)?fact(?:s)?\b|nothing\s+(?:decisive\s+)?(?:is\s+)?missing\b)"
+)
+
+
+def _has_real_missing_fact(value) -> bool:
+    if value is None:
+        return False
+    if not isinstance(value, str):
+        return True
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return not bool(_VACUOUS_MISSING_FACT_RE.match(cleaned))
 
 
 def route(case, info, record, work, facts):
@@ -138,7 +156,7 @@ def route(case, info, record, work, facts):
     if dossier and unfinished:
         return {'path': 'sources', 'reasons': unfinished}
     gap_dimensions = facts.get('missing_dimensions')
-    blind_gap = facts['missing_fact'] is not None
+    blind_gap = _has_real_missing_fact(facts['missing_fact'])
     if attribution_first and isinstance(gap_dimensions, list) and gap_dimensions:
         blind_gap = blind_gap and any(dim in CAUSAL_DIMENSIONS for dim in gap_dimensions)
     if attribution_first and isinstance(gap_dimensions, list):

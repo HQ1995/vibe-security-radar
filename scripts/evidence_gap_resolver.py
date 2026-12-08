@@ -228,6 +228,22 @@ def classify_live_evidence_gap(
             ),
             "suggested_upstream_repos": repo_check["suggested_upstream_repos"],
         }
+    if traps & {
+        "DEFENSE_IN_DEPTH_FIX",
+        "UNREVIEWED_THIRD_PARTY_CNA",
+        "PURE_INSERTION_CONTEXT_ONLY",
+        "MULTI_FILE_PURE_INSERTION_FIX",
+        "MULTI_FILE_PARTIAL_MODIFICATION_FIX",
+        "WIDE_MULTI_FILE_HARDENING_FIX",
+        "MULTI_ADVISORY_BUNDLED_FIX",
+        "APPEND_ONLY_SYMBOL_TRACE",
+        "AMBIGUOUS_FIX_CANDIDATES",
+    }:
+        return {
+            "evidence_gap_category": "AMBIGUOUS_FIX_OR_UNRESOLVED_MECHANISM",
+            "resolvability": "NEEDS_CAUSAL_RETRACE",
+            "recommended_action": "Run targeted Tier-1 semantic verification on the advisory mechanism, parent diff, and fix commit before attribution.",
+        }
     if "MIXED_AI_SQUASH" in traps or "SQUASH_CARRIER_SHAPE" in traps or "MERGE_CARRIER" in traps:
         return {
             "evidence_gap_category": "UNREACHABLE_POST_AI_AGGREGATE",

@@ -830,7 +830,7 @@ def test_gg47_reconcile_order_independence_tiebreak_and_routing_precedence(
     rec_nvd = build_delta.SourceRecord(
         "nvd", cve, (cve,),
         "2026-09-01T00:00:00Z", "2026-09-02T00:00:00.1234561Z",
-        False, repo_cand, "sha-nvd-1", "raw", "/1",
+        has_retired, repo_cand, "sha-nvd-1", "raw", "/1",
     )
     rec_other = build_delta.SourceRecord(
         "nvd", cve2, (cve2,),
@@ -852,8 +852,7 @@ def test_gg47_reconcile_order_independence_tiebreak_and_routing_precedence(
 
     out1 = build_delta.reconcile(records, ledger, universe, occupied)
 
-    # Permute records, ledger, and universe and assert deterministic output
-    # Note: retired_source_records is sorted on comparison because build_delta.py L315 does not sort it (reported as latent bug).
+    # Permute records, ledger, and universe and assert exact deterministic output (including >=2 retired sources).
     r_perm = list(records)
     l_perm = list(ledger)
     u_perm = list(universe)
@@ -862,10 +861,7 @@ def test_gg47_reconcile_order_independence_tiebreak_and_routing_precedence(
     rng.shuffle(u_perm)
     out2 = build_delta.reconcile(r_perm, l_perm, u_perm, occupied)
 
-    def norm_rows(rows):
-        return [{**r, "retired_source_records": sorted(r["retired_source_records"])} for r in rows]
-
-    assert norm_rows(out1) == norm_rows(out2)
+    assert out1 == out2
 
     # Safety & routing precedence invariants on the primary component
     for row in out1:

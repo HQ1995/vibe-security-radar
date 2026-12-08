@@ -17,11 +17,15 @@ export const SEVERITY_COLORS: Readonly<Record<string, string>> = {
 };
 
 export function severityBadgeClass(severity: string): string {
-  return SEVERITY_COLORS[severity] ?? SEVERITY_COLORS["UNKNOWN"];
+  return Object.hasOwn(SEVERITY_COLORS, severity)
+    ? SEVERITY_COLORS[severity]
+    : SEVERITY_COLORS["UNKNOWN"];
 }
 
 export function getToolDisplayName(tool: string): string {
-  return TOOL_DISPLAY_NAMES[tool] ?? tool;
+  return Object.hasOwn(TOOL_DISPLAY_NAMES, tool)
+    ? TOOL_DISPLAY_NAMES[tool]
+    : tool;
 }
 
 export const LANGUAGE_COLORS: Readonly<Record<string, string>> = {
@@ -54,6 +58,8 @@ export const LANGUAGE_COLORS: Readonly<Record<string, string>> = {
 export const LANGUAGE_FALLBACK_COLOR = "#71717A";
 
 export function getLanguageColor(language: string): string {
-  return LANGUAGE_COLORS[language] ?? LANGUAGE_FALLBACK_COLOR;
+  return Object.hasOwn(LANGUAGE_COLORS, language)
+    ? LANGUAGE_COLORS[language]
+    : LANGUAGE_FALLBACK_COLOR;
 }
 

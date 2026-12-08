@@ -355,3 +355,63 @@ def test_real_ledger_credit_budget_exceeds_1000x():
         assert tok_factor > 10_000.0, f"{key} token reduction {tok_factor}x below 10,000x"
         assert usd_cached_factor > 10_000.0, f"{key} cached USD reduction {usd_cached_factor}x below 10,000x"
         assert usd_uncached_factor > 100_000.0, f"{key} uncached USD reduction {usd_uncached_factor}x below 100,000x"
+
+
+def test_neutral_forensic_pack_is_verdict_free_and_pinned(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {
+        **os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+        "GIT_AUTHOR_NAME": "Ada", "GIT_AUTHOR_EMAIL": "ada@example.org",
+        "GIT_COMMITTER_NAME": "Ada", "GIT_COMMITTER_EMAIL": "ada@example.org",
+    }
+    def g(*args, when="2026-01-10T00:00:00+0000"):
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True,
+            env={**env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when},
+        ).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (repo / "app.py").write_text("def run(x):\n    return eval(x)\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-q", "-m", "feat: run\n\nCo-authored-by: Claude <noreply@anthropic.com>")
+    g("tag", "v1.0.0")
+    (repo / "app.py").write_text("def run(x):\n    return str(x)\n", encoding="utf-8")
+    g("add", "-A")
+    g("commit", "-q", "-m", "fix: sanitize run", when="2026-02-01T00:00:00+0000")
+    fix_sha = g("rev-parse", "HEAD")
+
+    cdir = tmp_path / "case"
+    (cdir / "inputs").mkdir(parents=True)
+    (cdir / "case.json").write_text(json.dumps({
+        "class_id": "alias-fpk-01", "advisory_ids": ["GHSA-1111-2222-3333"],
+        "repo": "acme/demo", "cutoff": "2026-12-08T00:00:00Z",
+    }), encoding="utf-8")
+    raw = json.dumps({
+        "ghsa_id": "GHSA-1111-2222-3333", "summary": "RCE in run()", "published_at": "2026-02-05T00:00:00Z",
+        "withdrawn_at": None, "references": [f"https://github.com/acme/demo/commit/{fix_sha}"], "vulnerabilities": [],
+    }).encode("utf-8")
+    (cdir / "inputs/00-GHSA-1111-2222-3333.json").write_bytes(raw)
+    (cdir / "inputs/SOURCES.json").write_text(json.dumps({
+        "cutoff": "2026-12-08T00:00:00Z",
+        "sources": [{"id": "GHSA-1111-2222-3333", "retained": True, "file": "00-GHSA-1111-2222-3333.json",
+                     "sha256": hashlib.sha256(raw).hexdigest(), "url": "https://api.github.com/advisories/GHSA-1111-2222-3333"}],
+    }), encoding="utf-8")
+
+    pack = rco.build_neutral_forensic_pack(cdir, repo_path=repo)
+    assert pack["receipts_count"] >= 2
+    idx_path = Path(pack["index_path"])
+    assert idx_path.is_file()
+    idx = json.loads(idx_path.read_text(encoding="utf-8"))
+    # Strictly neutral: must NOT leak draft verdict or route_hint into role inputs!
+    assert "verdict" not in idx and "draft_verdict" not in idx and "route_hint" not in idx
+    assert idx["fix_sha"] == fix_sha
+    assert (cdir / "inputs/forensics/01-fix-diff.txt").is_file()
+
+
+def test_radar_focus_ignores_vacuous_missing_fact_strings():
+    assert radar_focus._has_real_missing_fact(None) is False
+    assert radar_focus._has_real_missing_fact("") is False
+    assert radar_focus._has_real_missing_fact("None") is False
+    assert radar_focus._has_real_missing_fact("No decisive fact is missing. Repository advisory returned 404.") is False
+    assert radar_focus._has_real_missing_fact("Missing pre-squash member commits behind PR #812.") is True
+

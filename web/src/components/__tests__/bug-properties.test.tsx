@@ -1474,7 +1474,8 @@ describe("WB-32 (a8bef9446c8, 3edd46e7ae1, 31f307800b4, 36b0350881b, ab8379df270
   it("getIconDimensions preserves aspect ratios (landscape copilot, portrait cursor, square otherwise)", () => {
     const arbKey = fc.oneof(
       fc.constantFrom(...TOOLS_WITH_ICONS),
-      arbSafeWord.filter((w) => !isPrototypeKey(w)),
+      fc.constantFrom("toString", "constructor", "valueOf", "__proto__", "hasOwnProperty"),
+      arbSafeWord,
     );
 
     fc.assert(
@@ -1518,8 +1519,9 @@ describe("WB-32 (a8bef9446c8, 3edd46e7ae1, 31f307800b4, 36b0350881b, ab8379df270
     expect(codexHtml).toContain("chatgpt-64.png");
     expect(codexHtml).not.toContain("openai_codex_dark.svg");
 
-    const arbUnknownTool = arbSafeWord.filter(
-      (k) => !TOOLS_WITH_ICONS.has(k) && !isPrototypeKey(k),
+    const arbUnknownTool = fc.oneof(
+      fc.constantFrom("toString", "constructor", "valueOf", "__proto__", "hasOwnProperty"),
+      arbSafeWord.filter((k) => !TOOLS_WITH_ICONS.has(k)),
     );
     fc.assert(
       fc.property(arbUnknownTool, (unknownTool) => {
@@ -1542,7 +1544,8 @@ describe("WB-33 (d1504f0b5cb, 84287b37cb1, 73c5d85c4c1, d205f1bc096): LanguageBa
   it("renders aria-hidden fallback dot for unmapped languages and SVG with dark:invert iff rust for mapped languages", () => {
     const arbLang = fc.oneof(
       fc.constantFrom(...Object.keys(LANGUAGE_COLORS)),
-      arbSafeWord.filter((w) => !isPrototypeKey(w)),
+      fc.constantFrom("toString", "constructor", "valueOf", "__proto__", "hasOwnProperty"),
+      arbSafeWord,
     );
 
     fc.assert(

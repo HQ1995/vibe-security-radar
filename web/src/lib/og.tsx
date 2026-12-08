@@ -36,6 +36,7 @@ export async function ogFonts() {
 }
 
 export async function ogToolIcon(key: string): Promise<string | null> {
+  if (!/^[a-z0-9_-]+$/i.test(key)) return null;
   const file = key === "openai_codex" ? "chatgpt-64.png" : `${key}.svg`;
   try {
     const data = await readFile(path.join(process.cwd(), "public/icons/tools", file));

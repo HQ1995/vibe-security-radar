@@ -80,6 +80,7 @@ POSITIVE_BENCHMARK = [
     ("commit", "Alice <a@ex.io>", "🤖 Generated with [Claude Code](https://claude.ai/code)", "claude_code"),
     ("commit", "Alice <a@ex.io>", "🤖 Generated with [Claude Code](https://claude.com/claude-code)", "claude_code"),
     ("commit", "Alice <a@ex.io>", "Co-Authored-By: Claude Opus 4.6", "claude_code"),
+    ("commit", "Alice <a@ex.io>", "Co-Authored-By: Claude Fable 5", "claude_code"),
     ("commit", "Alice <a@ex.io>", "Co-Authored-By: Claude Sonnet 4.5", "claude_code"),
     ("commit", "Alice <a@ex.io>", "Generated-by: Claude Opus 4.7 (1M context)", "claude_code"),
     ("commit", "Alice <a@ex.io>", "Ask Claude to implement PKCE support", "claude_code"),
@@ -111,6 +112,7 @@ POSITIVE_BENCHMARK = [
     ("commit", "Alice <a@ex.io>", "Assisted-by: Antigravity", "google_antigravity"),
     ("commit", "Alice <a@ex.io>", "Assisted-by: GPT 5.6", "unknown_ai"),
     ("commit", "praisonai-triage-agent[bot] <272766704+praisonai-triage-agent[bot]@users.noreply.github.com>", "Triage fix", "unknown_ai"),
+    ("commit", "Tink <tink-bot@kolaente.de>", "Fix token check", "tink_bot"),
     # First-party PR tables / disclosures / labels (4 forms)
     ("first_party", "", "| Developer | JM / Claude |", "claude_code"),
     ("first_party", "", "OpenAI GPT-5 via Codex desktop", "openai_codex"),
@@ -133,7 +135,69 @@ PRE_UPGRADE_BASELINE = {
     "duplicate_tps_5x_sec": 4.6058,
     "review_signals_not_ai_flagged": 422,
     "historical_agent_case_seconds_low": 900.0,
+    "measured_batch12_tokens_per_case": 12_876_406,
+    "measured_batch12_cached_usd_per_case": 12.10,
+    "pre_v2_real_8case_ai_fp_rate": "4/7 (57.14%)",
+    "pre_v2_real_8case_exact_accuracy": "3/8 (37.5%)",
 }
+
+
+def _run_real_verified_cases_benchmark(ledger_by_id: dict[str, dict]) -> dict:
+    """Evaluate zero-FP deterministic forensics across all locally cloned real verified cases."""
+    candidate_dirs = (
+        sorted((REPO / "research/audit-rec-20261208-01").glob("[0-9][0-9][0-9]"))
+        + sorted((REPO / "research/audit-rec-20261208-02").glob("[0-9][0-9][0-9]"))
+        + sorted((REPO / "research/fastland-20261207-001").glob("[0-9][0-9][0-9]"))
+    )
+    evaluated = []
+    routes = []
+    exact = ai_tp = ai_exp = ai_fp = non_ai_exp = 0
+    t0 = time.perf_counter()
+    for cdir in candidate_dirs:
+        info_p = cdir / "case.json"
+        if not info_p.is_file():
+            continue
+        info = json.loads(info_p.read_text(encoding="utf-8"))
+        row = ledger_by_id.get(info["class_id"])
+        if not row:
+            continue
+        if rfa._find_local_clone(info.get("repo")) is None:
+            continue
+        res = rfa.analyze_new_case(cdir, write_output=False)
+        routes.append(res["credit_route"])
+        truth = row["status"]
+        pred = res["verdict"]
+        truth_norm = "EVIDENCE_GAP" if truth == "BLOCKED" else truth
+        if pred == truth_norm:
+            exact += 1
+        if truth in ("AI_ROOT_CAUSE", "AI_CODE_FLAWED"):
+            ai_exp += 1
+            if pred == truth:
+                ai_tp += 1
+        else:
+            non_ai_exp += 1
+            if pred in ("AI_ROOT_CAUSE", "AI_CODE_FLAWED"):
+                ai_fp += 1
+        evaluated.append({
+            "case": f"{cdir.parent.name}/{cdir.name}",
+            "repo": info.get("repo"),
+            "advisory": (info.get("advisory_ids") or [None])[0],
+            "truth": truth,
+            "pred": pred,
+            "credit_tier": res["credit_route"]["tier"],
+            "traps": res["fp_trap_codes"],
+        })
+    dt = time.perf_counter() - t0
+    n = len(evaluated)
+    return {
+        "cases_evaluated": n,
+        "exact_verdict_accuracy": f"{exact}/{n} ({100.0 * exact / max(n, 1):.1f}%)",
+        "ai_tp_exact_recall": f"{ai_tp}/{ai_exp} ({100.0 * ai_tp / max(ai_exp, 1):.1f}%)",
+        "ai_false_positive_rate": f"{ai_fp}/{non_ai_exp} ({100.0 * ai_fp / max(non_ai_exp, 1):.2f}%)",
+        "elapsed_seconds": round(dt, 4),
+        "credit_summary": rco.summarize_batch_credits(routes),
+        "cases": evaluated,
+    }
 
 
 def _git_init_deep_repo(root: Path, n_commits: int = 1500) -> tuple[Path, str, str]:
@@ -513,6 +577,10 @@ def run_benchmark() -> dict:
 
         # 16-scenario end-to-end new-case accuracy, recall, FP, and speed suite
         report["new_case_16_scenario_suite"] = _run_16_scenario_benchmark(tmp_p)
+
+    # --- 3B. Real-world verified holdout benchmark (up to 13 real cloned cases across 9 repos) ---
+    ledger_by_id = {r["class_id"]: r for r in rows}
+    report["real_verified_cases_suite"] = _run_real_verified_cases_benchmark(ledger_by_id)
 
     # --- 4. Full 85-case real-ledger EVIDENCE_GAP resolution & classification audit (read-only) ---
     gap_rep = egr.classify_all_ledger_gaps()

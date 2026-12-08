@@ -1609,6 +1609,10 @@ def build_case(row: dict, overlays: Overlays) -> dict:
         cves = unique([*cves, *cached_cves])
         aliases = unique([*ghsas, *cves, row["class_id"]])
         aliases = [item for item in aliases if item.upper() != case_id]
+    if "code_evidence" in row:
+        row_evidence = row.get("code_evidence")
+        if row_evidence is not None and not isinstance(row_evidence, dict):
+            raise ValueError(f"{case_id}: ledger code_evidence must be an object or null")
     marker_value = (row.get("code_evidence") or {}).get("ai_marker")
     if "causal_research" in row and isinstance(marker_value, dict):
         marker = ai_marker_text(marker_value)

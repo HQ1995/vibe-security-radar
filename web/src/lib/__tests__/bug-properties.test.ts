@@ -89,10 +89,6 @@ function pad4(n: number): string {
   return String(n).padStart(4, "0");
 }
 
-function isPrototypeKey(key: string): boolean {
-  return key in Object.prototype;
-}
-
 const arbCalendarDate = fc
   .record({
     year: fc.integer({ min: 1970, max: 2100 }),
@@ -945,21 +941,7 @@ describe("WB-15 (dcf996ce2ec, 3dd1520c7a0, 6f5a92e5048): stripMarkdown", () => {
           expect(out).not.toMatch(/!\[[^\]]*\]\([^)]*\)/);
           expect(out).not.toMatch(/^\|[\s:|-]+\|$/m);
           expect(out).not.toContain("\n\n\n");
-          // Stabilizes after trim/blank-line normalization (fenced code blocks leave a space line on pass 1)
-          const second = stripMarkdown(out);
-          expect(stripMarkdown(second)).toBe(second);
-        },
-      ),
-      { numRuns: 200 },
-    );
-
-    // Strictly 1-step idempotent for headings, inline code, bold, links, tables, and bullets
-    fc.assert(
-      fc.property(
-        fc.array(arbIdempotentBlock, { minLength: 1, maxLength: 6 }),
-        (blocks) => {
-          const md = blocks.join("\n\n\n");
-          const out = stripMarkdown(md);
+          // Strictly 1-step idempotent including fenced code blocks and images
           expect(stripMarkdown(out)).toBe(out);
         },
       ),
@@ -1119,6 +1101,20 @@ describe("WB-29 (9b4528a96fb, 84961bd2d28): ogFonts, ogToolIcon, and fitHeadline
       }),
       { numRuns: 50 },
     );
+
+    // Path traversal / separator / dot keys must always be rejected
+    const arbTraversalKey = fc.oneof(
+      fc.constantFrom("../languages/go", "../languages/python", "..", ".", "a/b", "a\\b"),
+      fc
+        .tuple(fc.constantFrom("../", "..\\", "/", "./"), fc.stringMatching(/^[a-z0-9_/-]{1,16}$/))
+        .map(([prefix, tail]) => `${prefix}${tail}`),
+    );
+    await fc.assert(
+      fc.asyncProperty(arbTraversalKey, async (key) => {
+        expect(await ogToolIcon(key)).toBeNull();
+      }),
+      { numRuns: 50 },
+    );
   });
 });
 
@@ -1127,9 +1123,12 @@ describe("WB-29 (9b4528a96fb, 84961bd2d28): ogFonts, ogToolIcon, and fitHeadline
 // ============================================================================
 
 describe("WB-33 (d1504f0b5cb, 84287b37cb1, 5b781e707bc, 73c5d85c4c1, cb61ed89dcb, d205f1bc096): constants & language-icons", () => {
-  const arbNonProtoString = fc.string().filter((s) => !isPrototypeKey(s));
+  const arbAnyKey = fc.oneof(
+    fc.constantFrom("toString", "constructor", "valueOf", "__proto__", "hasOwnProperty"),
+    fc.string(),
+  );
 
-  it("getLanguageColor always returns a #RRGGBB hex color for every non-prototype language string", () => {
+  it("getLanguageColor always returns a #RRGGBB hex color for any string including Object.prototype keys", () => {
     expect(getLanguageColor("C/C++")).toBe(LANGUAGE_COLORS["C/C++"]);
     expect(getLanguageColor("GitHub Actions")).toBe(
       LANGUAGE_COLORS["GitHub Actions"],
@@ -1139,7 +1138,7 @@ describe("WB-33 (d1504f0b5cb, 84287b37cb1, 5b781e707bc, 73c5d85c4c1, cb61ed89dcb
       fc.property(
         fc.oneof(
           fc.constantFrom(...Object.keys(LANGUAGE_COLORS)),
-          arbNonProtoString,
+          arbAnyKey,
         ),
         (lang) => {
           const color = getLanguageColor(lang);
@@ -1165,11 +1164,12 @@ describe("WB-33 (d1504f0b5cb, 84287b37cb1, 5b781e707bc, 73c5d85c4c1, cb61ed89dcb
       fc.property(
         fc.oneof(
           fc.constantFrom(...Object.keys(LANGUAGE_COLORS)),
-          arbNonProtoString,
+          arbAnyKey,
         ),
         (lang) => {
           const key = getLanguageIconKey(lang);
           if (key !== null) {
+            expect(typeof key).toBe("string");
             expect(
               existsSync(path.join(publicLanguagesDir, `${key}.svg`)),
             ).toBe(true);
@@ -1184,15 +1184,16 @@ describe("WB-33 (d1504f0b5cb, 84287b37cb1, 5b781e707bc, 73c5d85c4c1, cb61ed89dcb
     expect(getLanguageIconKey("GitHub Actions")).toBeNull();
   });
 
-  it("severityBadgeClass and getToolDisplayName fall back cleanly on non-prototype keys", () => {
+  it("severityBadgeClass and getToolDisplayName fall back cleanly on all keys including Object.prototype keys", () => {
     fc.assert(
       fc.property(
         fc.oneof(
           fc.constantFrom(...Object.keys(SEVERITY_COLORS)),
-          arbNonProtoString,
+          arbAnyKey,
         ),
         (sev) => {
           const cls = severityBadgeClass(sev);
+          expect(typeof cls).toBe("string");
           if (Object.hasOwn(SEVERITY_COLORS, sev)) {
             expect(cls).toBe(SEVERITY_COLORS[sev]);
           } else {
@@ -1207,10 +1208,11 @@ describe("WB-33 (d1504f0b5cb, 84287b37cb1, 5b781e707bc, 73c5d85c4c1, cb61ed89dcb
       fc.property(
         fc.oneof(
           fc.constantFrom(...Object.keys(TOOL_DISPLAY_NAMES)),
-          arbNonProtoString,
+          arbAnyKey,
         ),
         (tool) => {
           const name = getToolDisplayName(tool);
+          expect(typeof name).toBe("string");
           if (Object.hasOwn(TOOL_DISPLAY_NAMES, tool)) {
             expect(name).toBe(TOOL_DISPLAY_NAMES[tool]);
           } else {

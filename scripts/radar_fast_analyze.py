@@ -47,6 +47,7 @@ import repository_policy
 
 DEFAULT_LEDGER = REPO / "artifacts" / "ledger.jsonl"
 DEFAULT_CENSUS = SCRIPTS / "ai-commit-census.json"
+DEFAULT_OPEN_CENSUS = SCRIPTS / "open-repo-ai-census.json"
 DEFAULT_MONTHS = SCRIPTS / "advisory-months.json"
 DEFAULT_CLONES = REPO / ".ai-slop" / "state" / "repos"
 
@@ -56,15 +57,23 @@ DIFF_FILE_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 FILE_HINT_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:py|js|mjs|cjs|ts|tsx|jsx|go|rs|java|rb|php|c|cc|cpp|h|hpp|cs|kt|swift|sh|yaml|yml|json|html|tmpl|erb)\b"
 )
+ROUTE_HINT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])/(?:api|app|pages|routes|endpoints|v[0-9]+)/[A-Za-z0-9_./-]{2,80}"
+)
+ADVISORY_ID_IN_MSG_RE = re.compile(
+    r"\b(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b",
+    re.I,
+)
 NON_FILE_BRAND_NAMES = frozenset({
     "node.js", "next.js", "vue.js", "react.js", "express.js", "nuxt.js",
     "three.js", "chart.js", "d3.js", "alpine.js", "svelte.js", "ember.js",
     "angular.js", "backbone.js", "electron.js", "bun.sh",
 })
 NON_PROD_PATH_RE = re.compile(
-    r"(?i)(?:^|/)(?:tests?|__tests__|spec|fixtures?|testdata|docs?|documentation|examples?|benchmarks?|changelogs?)/"
-    r"|(?:^|/)(?:readme|changelog|changes|history|news|release[-_ ]?notes|test_[^/]+)\b"
-    r"|\.(?:test|spec)\.[a-z0-9]+$|_test\.(?:py|go|rs|js|ts)$|\.(?:md|rst|txt)$"
+    r"(?i)(?:^|/)(?:tests?|__tests__|unittests?|spec|fixtures?|testdata|docs?|documentation|examples?|benchmarks?|changelogs?|flatpak|packaging|debian|\.github|\.gitlab|locale|i18n)/"
+    r"|(?:^|/)(?:readme|changelog|changes|history|news|release[-_ ]?notes|security(?:[-_ ]?credits)?|test_[^/]+|version(?:\.py)?\.template|_version\.py|version\.txt)\b"
+    r"|\.(?:test|spec)\.[a-z0-9]+$|_test\.(?:py|go|rs|js|ts)$|\.(?:md|rst|txt|lock)$"
+    r"|(?:metainfo|appdata)\.xml$|changelog\.html$|(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|go\.sum)$"
 )
 BACKTICK_IDENT_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_./:-]{3,80})`")
 CAMEL_OR_SNAKE_RE = re.compile(r"\b(?:[a-z]+[A-Z][A-Za-z0-9]{2,}|[a-z]{2,}_[a-z0-9_]{2,})\b")
@@ -97,6 +106,30 @@ STOP_SYMBOLS = frozenset({
 CHORE_REFORMAT_SUBJ_RE = re.compile(
     r"(?i)^(?:chore|style|docs)\b.*(?:\.editorconfig|format|lint|prettier|style|readme|docs?)"
 )
+LOW_TRUST_THIRD_PARTY_CNAS = frozenset({"vuldb"})
+DEFENSE_IN_DEPTH_FIX_RE = re.compile(
+    r"(?i)(?:defense[- ]in[- ]depth|remains\s+unchanged|"
+    r"already\s+(?:filtered|enforced|validated|checked|protected|blocked)|"
+    r"hardening\s+only|not\s+a\s+security\s+(?:bug|vulnerability)|redundant\s+(?:check|guard))"
+)
+ENCLOSING_DEF_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:async\s+)?def\s+[A-Za-z_][A-Za-z0-9_]*\s*\("
+    r"|class\s+[A-Za-z_][A-Za-z0-9_]*"
+    r"|(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+[A-Za-z_$][A-Za-z0-9_$]*\s*\("
+    r"|func\s+(?:\([^)]+\)\s*)?[A-Za-z_][A-Za-z0-9_]*\s*\("
+    r"|(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?fn\s+[A-Za-z_][A-Za-z0-9_]*"
+    r"|(?:public|private|protected|internal|static|final|override|virtual|async)\s+(?:[A-Za-z0-9_<>,.\[\]?]+\s+)+[A-Za-z_][A-Za-z0-9_]*\s*\("
+    r")"
+)
+PASCAL_OR_CAMEL_IDENT_RE = re.compile(r"\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]{2,}|[a-z]+[A-Z][A-Za-z0-9]{3,}|[a-z]{3,}_[a-z0-9_]{3,})\b")
+SECURITY_DOMAIN_TOKEN_RE = re.compile(
+    r"(?i)\b(?:kdf|argon2|scrypt|balloon|pbkdf2|memory_cost|space_cost|pre-?auth|keystore|"
+    r"dbus|systembus|symlink|traversal|redos|backtrack\w*|ssrf|csrf|sqli|xss|rce|idor|xxe|"
+    r"oauth|jwt|saml|pkce|deserializ\w*|pickle|untrusted|sandbox|prototype|regex|wildcard|"
+    r"listtasks|authorization|bypass|overflow|underflow|recursion|depth|limit|command\s+injection|"
+    r"path\s+traversal|arbitrary\s+file|sql\s+injection|cross-site|denial\s+of\s+service)\b"
+)
 BLOCKING_AI_FP_TRAPS = frozenset({
     "PRE_AI_ERA_COMMIT",
     "ANACHRONISTIC_MARKER",
@@ -107,6 +140,16 @@ BLOCKING_AI_FP_TRAPS = frozenset({
     "FIX_PREDATES_BIC",
     "MIXED_AI_SQUASH",
     "LARGE_MIGRATION_OR_REFORMAT",
+    "PURE_INSERTION_CONTEXT_ONLY",
+    "MULTI_FILE_PURE_INSERTION_FIX",
+    "MULTI_FILE_PARTIAL_MODIFICATION_FIX",
+    "WIDE_MULTI_FILE_HARDENING_FIX",
+    "MULTI_ADVISORY_BUNDLED_FIX",
+    "APPEND_ONLY_SYMBOL_TRACE",
+    "DEFENSE_IN_DEPTH_FIX",
+    "UNREVIEWED_THIRD_PARTY_CNA",
+    "AMBIGUOUS_FIX_CANDIDATES",
+    "NON_CAUSAL_MINOR_AI_CARRIER",
 })
 
 _TRIAGE_CACHE: tuple[tuple, dict] | None = None
@@ -158,7 +201,14 @@ def triage_ledger(
     """Losslessly prioritize and classify ledger cases in O(N) time (<1s cold, <1ms warm)."""
     global _TRIAGE_CACHE
     target_statuses = frozenset(statuses or {"UNANALYZED", "PARTIALLY_ANALYZED"})
-    cache_key = (_file_stat_key(ledger_path), _file_stat_key(census_path), _file_stat_key(months_path), target_statuses)
+    open_census_path = DEFAULT_OPEN_CENSUS if census_path == DEFAULT_CENSUS else None
+    cache_key = (
+        _file_stat_key(ledger_path),
+        _file_stat_key(census_path),
+        _file_stat_key(open_census_path) if open_census_path else None,
+        _file_stat_key(months_path),
+        target_statuses,
+    )
     if use_cache and _TRIAGE_CACHE is not None and _TRIAGE_CACHE[0] == cache_key:
         return _TRIAGE_CACHE[1]
 
@@ -167,6 +217,20 @@ def triage_ledger(
     per_repo_census = {
         k.lower(): v for k, v in (census.get("per_repo") or {}).items() if isinstance(v, dict)
     }
+    if open_census_path is not None and open_census_path.is_file():
+        open_census = _load_json_if_exists(open_census_path)
+        for k, v in (open_census.get("per_repo") or {}).items():
+            if not isinstance(v, dict) or v.get("status") not in (None, "OK"):
+                continue
+            kl = k.lower()
+            prev = per_repo_census.get(kl)
+            if prev is None:
+                per_repo_census[kl] = v
+            else:
+                prev_m = sum(int((f or {}).get("marked", 0)) for f in (prev.get("families") or {}).values())
+                new_m = int(v.get("marked_ai") or sum(int((f or {}).get("marked", 0)) for f in (v.get("families") or {}).values()))
+                if new_m > prev_m:
+                    per_repo_census[kl] = v
     months_raw = _load_json_if_exists(months_path)
     months_map = months_raw.get("months") if isinstance(months_raw.get("months"), dict) else {}
     cid_to_month: dict[str, str] = {}
@@ -217,13 +281,24 @@ def triage_ledger(
         if adv_year is None and cid in cid_to_month and len(cid_to_month[cid]) >= 4 and cid_to_month[cid][:4].isdigit():
             adv_year = int(cid_to_month[cid][:4])
         c_entry = per_repo_census.get(repo_l)
-        marked_ai = sum(
-            int((fam or {}).get("marked", 0))
-            for fam in (c_entry.get("families") or {}).values()
-        ) if c_entry else 0
+        if c_entry and "marked_ai" in c_entry:
+            marked_ai = int(c_entry.get("marked_ai") or 0)
+        elif c_entry:
+            marked_ai = sum(
+                int((fam or {}).get("marked", 0))
+                for fam in (c_entry.get("families") or {}).values()
+            )
+        else:
+            marked_ai = 0
         total_commits = int(c_entry.get("total", 0)) if c_entry else 0
-        ai_rate = (marked_ai / total_commits) if total_commits > 0 else 0.0
+        ai_rate = min(1.0, marked_ai / total_commits) if total_commits > 0 else 0.0
         known_tps = repo_ai_tps[repo_l]
+        if known_tps > 0 or marked_ai > 0:
+            census_status = "AI_ACTIVE"
+        elif c_entry is not None and total_commits > 0:
+            census_status = "CENSUSED_ZERO_AI"
+        else:
+            census_status = "UNCENSUSED"
         shared_ids = [aid for aid in advisory_ids if len(alias_owners.get(aid.upper(), ())) > 1]
         if shared_ids:
             alias_conflicts += 1
@@ -234,12 +309,15 @@ def triage_ledger(
         elif adv_year is not None and adv_year < 2022:
             tier = "TIER_4_PRE_AI_ERA_LOW_SIGNAL"
             score = 10
-        elif known_tps > 0 or marked_ai >= 10 or ai_rate >= 0.02:
+        elif known_tps > 0 or marked_ai >= 10 or ai_rate >= 0.02 or marked_ai >= 1:
             tier = "TIER_1_HIGH_AI_SIGNAL"
-            score = 90 + min(10, known_tps) + (5 if ai_rate >= 0.1 else 0)
+            score = 90 + min(10, known_tps) + (5 if ai_rate >= 0.1 else 0) + (0 if (known_tps > 0 or marked_ai >= 10 or ai_rate >= 0.02) else -8)
         elif "linux/kernel/git" in repo_l or repo_l == "torvalds/linux":
             tier = "TIER_3_KERNEL_BULK"
             score = 30
+        elif census_status == "CENSUSED_ZERO_AI":
+            tier = "TIER_4_STANDARD_BACKLOG"
+            score = 25
         elif adv_year is not None and adv_year >= 2025:
             tier = "TIER_2_RECENT_ACTIVE_REPO"
             score = 65
@@ -259,11 +337,14 @@ def triage_ledger(
             "priority_score": score,
             "repo_known_ai_tps": known_tps,
             "repo_census_marked_ai": marked_ai,
+            "repo_census_total_commits": total_commits,
             "repo_census_ai_rate": round(ai_rate, 4),
+            "repo_census_status": census_status,
             "shared_alias_conflict": bool(shared_ids),
         })
 
     items.sort(key=lambda x: (-x["priority_score"], x["repo"].lower(), x["class_id"]))
+    census_counts = Counter(x["repo_census_status"] for x in items)
     elapsed = time.perf_counter() - t0
     result = {
         "schema": "radar-fast-triage/v1",
@@ -274,6 +355,8 @@ def triage_ledger(
         "hygiene_excluded_open_cases": hygiene_excluded_count,
         "throughput_cases_per_sec": round(len(rows) / max(elapsed, 1e-6), 1),
         "tier_counts": dict(sorted(tier_counts.items())),
+        "census_status_counts": dict(sorted(census_counts.items())),
+        "censused_repos_total": len(per_repo_census),
         "alias_conflicts_in_open": alias_conflicts,
         "top_priority_preview": items[:25],
         "items": items,
@@ -338,8 +421,14 @@ def extract_code_hints_from_text(text: str) -> dict:
             symbols.append(tok)
     short_shas = list(dict.fromkeys(s.lower() for s in SHORT_SHA_IN_TEXT_RE.findall(text or "")))
     pr_numbers = list(dict.fromkeys(int(n) for n in PR_NUM_IN_TEXT_RE.findall(text or "")))
+    routes = list(dict.fromkeys(
+        r.strip("/").rstrip(".,;:)]}'\"").lower()
+        for r in ROUTE_HINT_RE.findall(text or "")
+        if len(r.strip("/")) >= 5
+    ))
     return {
         "files": files[:20],
+        "routes": routes[:15],
         "symbols": list(dict.fromkeys(symbols))[:25],
         "short_shas": short_shas[:10],
         "pr_numbers": pr_numbers[:10],
@@ -368,11 +457,123 @@ def resolve_pr_commits_local(repo: Path, pr_numbers: list[int], session: radar_g
     return found
 
 
+def _extract_advisory_intelligence(inputs_dir: Path, advisory_summary: dict) -> dict:
+    """Inspect ALL retained JSON inputs (including ref-*-repository.json & CNA JSON 5.0) for
+    structured programFiles/programRoutines, referenced GHSAs, and CNA/GHSA authority metadata."""
+    cna_short_names: list[str] = []
+    ghsa_types: list[str] = []
+    has_maintainer_repo_advisory = False
+    program_files: list[str] = []
+    program_routines: list[str] = []
+    referenced_ghsas: list[str] = []
+    extra_texts: list[str] = []
+
+    seen_paths: set[Path] = set()
+    candidate_paths: list[Path] = []
+    for rec in advisory_summary.get("receipts") or []:
+        p = Path(rec["path"])
+        if p.is_file() and p not in seen_paths:
+            seen_paths.add(p)
+            candidate_paths.append(p)
+    if inputs_dir.is_dir():
+        for p in sorted(inputs_dir.glob("*.json")):
+            if p.name == "SOURCES.json" or p in seen_paths:
+                continue
+            seen_paths.add(p)
+            candidate_paths.append(p)
+
+    for fpath in candidate_paths:
+        try:
+            payload = json.loads(fpath.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        fname = fpath.name
+        if fname.endswith("-repository.json") and payload.get("ghsa_id") and payload.get("state") in ("published", None):
+            has_maintainer_repo_advisory = True
+            gid = str(payload["ghsa_id"]).upper()
+            if gid not in referenced_ghsas:
+                referenced_ghsas.append(gid)
+            for key in ("summary", "description", "title"):
+                val = payload.get(key)
+                if isinstance(val, str) and val.strip():
+                    extra_texts.append(val)
+        gtype = payload.get("type")
+        if isinstance(gtype, str) and gtype.strip():
+            gt_l = gtype.strip().lower()
+            if gt_l not in ghsa_types:
+                ghsa_types.append(gt_l)
+        cna = (payload.get("containers") or {}).get("cna") if isinstance(payload.get("containers"), dict) else None
+        if isinstance(cna, dict):
+            short_name = ((cna.get("providerMetadata") or {}).get("shortName") or "").strip()
+            if short_name and short_name not in cna_short_names:
+                cna_short_names.append(short_name)
+            for aff in cna.get("affected") or []:
+                if not isinstance(aff, dict):
+                    continue
+                for pf in aff.get("programFiles") or []:
+                    if isinstance(pf, str) and pf.strip() and pf.strip() not in program_files:
+                        program_files.append(pf.strip())
+                for pr in aff.get("programRoutines") or []:
+                    if isinstance(pr, dict) and isinstance(pr.get("name"), str) and pr["name"].strip():
+                        rname = pr["name"].strip()
+                        if rname not in program_routines:
+                            program_routines.append(rname)
+                    elif isinstance(pr, str) and pr.strip() and pr.strip() not in program_routines:
+                        program_routines.append(pr.strip())
+
+    has_low_trust_cna = any(c.lower() in LOW_TRUST_THIRD_PARTY_CNAS for c in cna_short_names)
+    has_reviewed_ghsa = "reviewed" in ghsa_types
+    has_unreviewed_ghsa = "unreviewed" in ghsa_types
+    is_unreviewed_third_party_cna = bool(
+        has_low_trust_cna and not has_maintainer_repo_advisory and not has_reviewed_ghsa
+    )
+    return {
+        "cna_short_names": cna_short_names,
+        "ghsa_types": ghsa_types,
+        "has_maintainer_repo_advisory": has_maintainer_repo_advisory,
+        "has_reviewed_ghsa": has_reviewed_ghsa,
+        "has_unreviewed_ghsa": has_unreviewed_ghsa,
+        "is_unreviewed_third_party_cna": is_unreviewed_third_party_cna,
+        "program_files": program_files[:20],
+        "program_routines": program_routines[:25],
+        "referenced_ghsas": referenced_ghsas[:10],
+        "extra_repo_advisory_text": "\n".join(extra_texts),
+    }
+
+
+def resolve_fix_by_advisory_grep(repo: Path, advisory_ids: list[str]) -> list[dict]:
+    """Strategy 2B.5: Search local commit history directly for explicit CVE/GHSA identifiers."""
+    clean_ids = [a.strip() for a in dict.fromkeys(advisory_ids) if a and a.strip()]
+    if not clean_ids:
+        return []
+    grep_args: list[str] = []
+    for aid in clean_ids[:10]:
+        grep_args.extend(["--grep", aid])
+    raw = radar_git.git(
+        repo, "log", "--all", "--no-merges", "-i", "-n10",
+        "--format=%H%x1f%s", *grep_args, check=False,
+    )
+    hits: list[dict] = []
+    seen: set[str] = set()
+    for line in raw.splitlines():
+        sha, _, subj = line.partition("\x1f")
+        sha = sha.strip()
+        if radar_git.SHA40.match(sha) and sha not in seen:
+            seen.add(sha)
+            hits.append({"sha": sha, "subject": subj})
+    return hits
+
+
 def resolve_fix_from_version_range(
     repo: Path,
     fixed_versions: list[str],
     code_hints: dict,
     advisory_ids: list[str],
+    *,
+    repo_slug: str | None = None,
+    advisory_text: str = "",
 ) -> list[dict]:
     """Strategy 2C: Locate security fix commits between adjacent release tags matching `fixed_versions`."""
     if not fixed_versions:
@@ -401,8 +602,19 @@ def resolve_fix_from_version_range(
     if not matched_indices:
         return []
 
+    repo_tokens: set[str] = set()
+    if repo_slug:
+        for part in re.split(r"[/._-]+", repo_slug.lower()):
+            if len(part) >= 2:
+                repo_tokens.add(part)
+        repo_tokens.add(repo_slug.lower().split("/")[-1])
+
     hint_files = [f.lower() for f in code_hints.get("files") or []]
-    hint_syms = [s.lower() for s in code_hints.get("symbols") or []]
+    hint_syms = [
+        s.lower() for s in code_hints.get("symbols") or []
+        if s.lower() not in repo_tokens and s.lower() not in STOP_SYMBOLS
+    ]
+    domain_terms = sorted({m.group(0).lower() for m in SECURITY_DOMAIN_TOKEN_RE.finditer(advisory_text or "")})
     id_tokens = [a.lower() for a in advisory_ids]
 
     scored: dict[str, dict] = {}
@@ -410,7 +622,7 @@ def resolve_fix_from_version_range(
         fix_tag = tags[idx]
         prev_tag = tags[idx - 1] if idx > 0 else None
         rev_range = f"{prev_tag}..{fix_tag}" if prev_tag else fix_tag
-        raw = radar_git.git(repo, "log", "--no-merges", "-n100", "--name-only", "--format=COMMIT%x1f%H%x1f%s%x1f%b%x1e", rev_range, check=False)
+        raw = radar_git.git(repo, "log", "--no-merges", "-n1000", "--name-only", "--format=COMMIT%x1f%H%x1f%s%x1f%b%x1e", rev_range, check=False)
         for chunk in raw.split("COMMIT\x1f"):
             if not chunk.strip():
                 continue
@@ -429,16 +641,20 @@ def resolve_fix_from_version_range(
             reasons = []
             for aid in id_tokens:
                 if aid in text_l:
-                    score += 100
+                    score += 120
                     reasons.append(f"mentions {aid.upper()}")
             for hf in hint_files:
                 if any(cf.lower().endswith(hf) or hf.endswith(cf.lower()) for cf in changed):
-                    score += 35
+                    score += 45
                     reasons.append(f"touches {hf}")
             for sym in hint_syms:
                 if sym in text_l:
-                    score += 20
+                    score += 25
                     reasons.append(f"mentions {sym}")
+            dom_hits = [dt for dt in domain_terms if dt in text_l]
+            if dom_hits:
+                score += min(45, 15 * len(dom_hits))
+                reasons.append(f"domain:{','.join(dom_hits[:3])}")
             if SECURITY_FIX_SUBJECT_RE.search(subj):
                 score += 15
                 reasons.append("security-fix subject")
@@ -568,7 +784,7 @@ def resolve_bic_from_advisory_symbols(
 
 
 def _extract_fix_hunks(repo: Path, fix_sha: str, session: radar_git.GitSession | None = None) -> list[dict]:
-    """Parse `git diff -U0 <fix>^ <fix>` into modified file/line ranges in the parent commit."""
+    """Parse `git diff -U0 <fix>^ <fix>` into modified file/line ranges and added symbols in the parent commit."""
     info = session.commit_info(fix_sha) if session else radar_git.commits(repo, [fix_sha])[0]
     parents = info.get("parents") or []
     if not parents:
@@ -578,14 +794,17 @@ def _extract_fix_hunks(repo: Path, fix_sha: str, session: radar_git.GitSession |
     hunks: list[dict] = []
     cur_old_path: str | None = None
     cur_new_path: str | None = None
+    cur_hunk: dict | None = None
     for line in diff_text.splitlines():
         m_file = DIFF_FILE_RE.match(line)
         if m_file:
             cur_old_path, cur_new_path = m_file.group(1), m_file.group(2)
+            cur_hunk = None
             continue
         m_hunk = HUNK_OLD_RE.match(line)
         if m_hunk and cur_old_path:
             if ai_markers.is_non_attributable_config_path(cur_old_path):
+                cur_hunk = None
                 continue
             old_start = int(m_hunk.group(1))
             old_count = int(m_hunk.group(2)) if m_hunk.group(2) is not None else 1
@@ -595,31 +814,75 @@ def _extract_fix_hunks(repo: Path, fix_sha: str, session: radar_git.GitSession |
             else:
                 start = max(1, old_start)
                 end = start + old_count - 1
-            hunks.append({
+            cur_hunk = {
                 "path": cur_old_path,
                 "new_path": cur_new_path,
                 "parent": parent,
                 "start": start,
                 "end": end,
+                "old_start": old_start,
+                "old_count": old_count,
                 "pure_insertion": old_count == 0,
-            })
+                "added_lines": [],
+            }
+            hunks.append(cur_hunk)
+            continue
+        if cur_hunk is not None and line.startswith("+") and not line.startswith("+++"):
+            cur_hunk["added_lines"].append(line[1:])
     return hunks
+
+
+def _find_enclosing_def_line(blob_bytes: bytes | None, anchor_line: int) -> int | None:
+    """Walk upward from 1-based `anchor_line` to find the nearest enclosing function/class declaration line."""
+    if not blob_bytes or anchor_line <= 0:
+        return None
+    lines = blob_bytes.decode("utf-8", errors="replace").splitlines()
+    idx = min(anchor_line, len(lines)) - 1
+    for i in range(idx, max(-1, idx - 120), -1):
+        if ENCLOSING_DEF_RE.match(lines[i]):
+            return i + 1
+    return None
+
+
+def _extract_added_guard_symbols(hunks: list[dict], repo_slug: str | None = None) -> list[str]:
+    """Extract newly guarded/blocklisted identifiers (e.g. class/function names) from pure-insertion fix lines."""
+    repo_tokens: set[str] = set()
+    if repo_slug:
+        for part in re.split(r"[/._-]+", repo_slug.lower()):
+            if len(part) >= 2:
+                repo_tokens.add(part)
+    found: list[str] = []
+    seen: set[str] = set()
+    for h in hunks:
+        for raw in h.get("added_lines") or []:
+            stripped = raw.strip()
+            if not stripped or stripped.startswith(("#", "//", "/*", "*")):
+                continue
+            for ident in PASCAL_OR_CAMEL_IDENT_RE.findall(stripped):
+                il = ident.lower()
+                if il in STOP_SYMBOLS or il in repo_tokens or ident.startswith("_"):
+                    continue
+                if ident not in seen:
+                    seen.add(ident)
+                    found.append(ident)
+    return found[:12]
 
 
 def trace_fix_to_candidates(
     repo: Path,
     fix_ref: str,
     *,
-    max_hunks: int = 24,
+    max_hunks: int = 48,
     code_hints: dict | None = None,
+    repo_slug: str | None = None,
     session: radar_git.GitSession | None = None,
 ) -> dict:
-    """Trace a fix commit's patched hunks back to exact atomic introducing commits via rename-aware blame.
+    """Trace a fix commit's patched hunks back to exact atomic introducing commits via dual-track blame.
 
-    Uses `git blame -w -M -C --porcelain` on `<fix>^`, filtering out test/doc/changelog noise,
-    scoping to advisory-named production files when present, weighting modified/deleted lines (3x)
-    over pure-insertion context lines (1x), automatically decomposing any blamed merge commit into
-    its atomic branch member(s), and scanning commit headers, messages, and `refs/notes/*`.
+    Separates direct modified/deleted line ownership (`old_count > 0`) from pure-insertion hunks
+    (`old_count == 0`). For pure-insertion hunks, locates the enclosing function/class definition
+    (and, for pure-insertion-only fixes like blocklist additions, traces the newly guarded symbols'
+    origin in `<fix>^`) rather than attributing to whatever unrelated commit edited the neighbor line.
     """
     fix_sha = session.resolve_commit(fix_ref) if session else radar_git.commit_sha(repo, fix_ref)
     if not fix_sha:
@@ -631,6 +894,16 @@ def trace_fix_to_candidates(
     prod_hunks = [h for h in hunks if not NON_PROD_PATH_RE.search(h["path"])]
     scoped = prod_hunks or hunks
     hint_files = [f.lower() for f in (code_hints or {}).get("files") or []]
+    hint_routes = [r.lower().strip("/") for r in (code_hints or {}).get("routes") or [] if r]
+    advisory_path_scoped = False
+
+    def _path_matches_route(file_path: str, route: str) -> bool:
+        norm = re.sub(r"\.[a-z0-9]+$", "", file_path.lower().strip("/"))
+        for suffix in ("/route", "/index"):
+            if norm.endswith(suffix):
+                norm = norm[:-len(suffix)]
+        return norm == route or norm.endswith("/" + route)
+
     if hint_files:
         advisory_matched = [
             h for h in scoped
@@ -643,53 +916,166 @@ def trace_fix_to_candidates(
         ]
         if advisory_matched:
             scoped = advisory_matched
+            advisory_path_scoped = True
+    if not advisory_path_scoped and hint_routes:
+        route_matched = [
+            h for h in scoped
+            if any(_path_matches_route(h["path"], hr) for hr in hint_routes)
+        ]
+        if route_matched:
+            scoped = route_matched
+            advisory_path_scoped = True
     selected = scoped[:max_hunks]
 
     parent = selected[0]["parent"]
     parent_blobs = radar_git.blobs_at_many(repo, [parent], [h["path"] for h in selected]).get(parent, [])
+    pure_insertion_only_fix = all(h["pure_insertion"] for h in selected)
+    pure_ins_blobs = (
+        radar_git.read_objects(repo, list({b for h, b in zip(selected, parent_blobs) if b and h["pure_insertion"]}))
+        if any(h["pure_insertion"] for h in selected)
+        else {}
+    )
 
     blamed_score_by_sha: Counter[str] = Counter()
     blamed_lines_by_sha: Counter[str] = Counter()
+    modified_lines_by_sha: Counter[str] = Counter()
+    enclosing_lines_by_sha: Counter[str] = Counter()
+    context_lines_by_sha: Counter[str] = Counter()
+    symbol_origin_score_by_sha: Counter[str] = Counter()
     blamed_paths_by_sha: dict[str, set[str]] = defaultdict(set)
     hunks_blamed = 0
 
     for hunk, pblob in zip(selected, parent_blobs):
         if not pblob:
             continue
-        out = radar_git.git(
-            repo, "blame", "-w", "-M", "-C", "--porcelain",
-            f"-L{hunk['start']},{hunk['end']}", parent, "--", hunk["path"],
-            check=False,
-        )
-        if not out:
-            continue
-        hunks_blamed += 1
-        weight = 1 if hunk["pure_insertion"] else 3
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) >= 3 and radar_git.SHA40.match(parts[0]):
-                csha = parts[0]
-                blamed_lines_by_sha[csha] += 1
-                blamed_score_by_sha[csha] += weight
-                blamed_paths_by_sha[csha].add(hunk["path"])
+        if not hunk["pure_insertion"]:
+            out = radar_git.git(
+                repo, "blame", "-w", "-M", "-C", "--porcelain",
+                f"-L{hunk['start']},{hunk['end']}", parent, "--", hunk["path"],
+                check=False,
+            )
+            if not out:
+                continue
+            hunks_blamed += 1
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 3 and radar_git.SHA40.match(parts[0]):
+                    csha = parts[0]
+                    blamed_lines_by_sha[csha] += 1
+                    modified_lines_by_sha[csha] += 1
+                    blamed_score_by_sha[csha] += 3
+                    blamed_paths_by_sha[csha].add(hunk["path"])
+        else:
+            # Pure insertion: blame enclosing function/class declaration first; track adjacent lines separately
+            def_line = _find_enclosing_def_line(pure_ins_blobs.get(pblob), hunk["old_start"])
+            if def_line is not None:
+                out_def = radar_git.git(
+                    repo, "blame", "-w", "-M", "-C", "--porcelain",
+                    f"-L{def_line},{def_line}", parent, "--", hunk["path"],
+                    check=False,
+                )
+                for line in out_def.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 3 and radar_git.SHA40.match(parts[0]):
+                        csha = parts[0]
+                        blamed_lines_by_sha[csha] += 1
+                        enclosing_lines_by_sha[csha] += 1
+                        blamed_score_by_sha[csha] += 2
+                        blamed_paths_by_sha[csha].add(hunk["path"])
+            out_ctx = radar_git.git(
+                repo, "blame", "-w", "-M", "-C", "--porcelain",
+                f"-L{hunk['start']},{hunk['end']}", parent, "--", hunk["path"],
+                check=False,
+            )
+            if out_ctx:
+                hunks_blamed += 1
+                for line in out_ctx.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 3 and radar_git.SHA40.match(parts[0]):
+                        csha = parts[0]
+                        blamed_lines_by_sha[csha] += 1
+                        context_lines_by_sha[csha] += 1
+                        blamed_score_by_sha[csha] += 1
+                        blamed_paths_by_sha[csha].add(hunk["path"])
 
-    cand_shas = [sha for sha, _ in blamed_score_by_sha.most_common(12)]
+    # For pure-insertion-only fixes (e.g., adding a blocklist/validation guard for an existing feature),
+    # trace the earliest origin of newly guarded symbols in `<fix>^` so unrelated adjacent commits never win.
+    added_guard_symbols: list[str] = []
+    if pure_insertion_only_fix:
+        added_guard_symbols = _extract_added_guard_symbols(selected, repo_slug=repo_slug)
+        hint_syms = [s for s in (code_hints or {}).get("symbols") or [] if len(s) >= 6]
+        prioritized_syms = [s for s in added_guard_symbols if any(s.lower() == hs.lower() for hs in hint_syms)]
+        probe_syms = prioritized_syms or [s for s in added_guard_symbols if len(s) >= 10][:6]
+        for sym in probe_syms[:6]:
+            raw_sym = radar_git.git(
+                repo, "log", "--reverse", "--no-merges", "--format=%H%x1f%s", "-n4",
+                "-S", sym, parent, check=False,
+            )
+            for ln in raw_sym.splitlines():
+                csha, _, subj = ln.partition("\x1f")
+                csha = csha.strip()
+                if radar_git.SHA40.match(csha) and not CHORE_REFORMAT_SUBJ_RE.search(subj or ""):
+                    symbol_origin_score_by_sha[csha] += 6
+                    blamed_score_by_sha[csha] += 6
+                    blamed_lines_by_sha[csha] += 1
+                    blamed_paths_by_sha[csha].add(selected[0]["path"])
+                    break
+
+    all_shas = set(blamed_score_by_sha)
+    # Pre-fetch commit metadata for all blamed SHAs (at most ~20) so ranking can accurately detect
+    # incomplete prior security fixes whose own deleted lines are being replaced by the repair.
+    top_pool = sorted(
+        all_shas,
+        key=lambda s: (
+            -(1 if (modified_lines_by_sha[s] > 0 or symbol_origin_score_by_sha[s] > 0) else 0),
+            -(modified_lines_by_sha[s] * 3 + enclosing_lines_by_sha[s] * 2 + symbol_origin_score_by_sha[s]),
+            -blamed_score_by_sha[s],
+            s,
+        ),
+    )[:16]
     if session is not None:
-        commit_infos = {csha: session.commit_info(csha) for csha in cand_shas}
+        commit_infos = {csha: session.commit_info(csha) for csha in top_pool}
     else:
-        commit_infos = {c["sha"]: c for c in radar_git.commits(repo, cand_shas)} if cand_shas else {}
+        commit_infos = {c["sha"]: c for c in radar_git.commits(repo, top_pool)} if top_pool else {}
+
+    def _is_incomplete_fix_on_modified(sha: str) -> int:
+        if modified_lines_by_sha[sha] <= 0:
+            return 0
+        meta = commit_infos.get(sha) or {}
+        if meta.get("attributable_markers") and INCOMPLETE_FIX_SUBJECT_RE.search(meta.get("subject") or ""):
+            return 1
+        return 0
+
+    ranked_shas = sorted(
+        top_pool,
+        key=lambda s: (
+            -(1 if (modified_lines_by_sha[s] > 0 or symbol_origin_score_by_sha[s] > 0) else 0),
+            -(modified_lines_by_sha[s] * 3 + enclosing_lines_by_sha[s] * 2 + symbol_origin_score_by_sha[s]),
+            -_is_incomplete_fix_on_modified(s),
+            -blamed_score_by_sha[s],
+            s,
+        ),
+    )[:12]
+    distinct_prod_files = sorted({h["path"] for h in selected})
+    pure_insertion_files = sorted({
+        p for p in distinct_prod_files
+        if all(h["pure_insertion"] for h in selected if h["path"] == p)
+    })
+    prod_added_lines_total = sum(len(h.get("added_lines") or []) for h in selected)
+    prod_deleted_lines_total = sum(int(h.get("old_count") or 0) for h in selected)
+    all_modified_lines_total = sum(modified_lines_by_sha.values())
 
     candidates = []
-    for csha in cand_shas:
+    for raw_sha in ranked_shas:
+        csha = raw_sha
         meta = commit_infos.get(csha) or {}
-        paths_hit = sorted(blamed_paths_by_sha[csha])
+        paths_hit = sorted(blamed_paths_by_sha[raw_sha])
         landing_sha = None
         # Auto-decompose if blamed commit is a multi-parent merge commit
         if len(meta.get("parents") or []) > 1:
             members = radar_git.decompose_merge_members(repo, csha, paths=paths_hit)
             if members:
                 landing_sha = csha
-                # Prefer member with attributable AI marker if multiple touched path; else last member touching path
                 ai_mem = [m for m in members if m.get("attributable_markers")]
                 meta = ai_mem[-1] if ai_mem else members[-1]
                 csha = meta["sha"]
@@ -697,11 +1083,20 @@ def trace_fix_to_candidates(
         c_day = c_date[:10] if isinstance(c_date, str) and len(c_date) >= 10 else None
         pre_ai = bool(c_day and c_day < ai_markers.EARLIEST_KNOWN_CODING_AGENT_DATE)
         attr_markers = meta.get("attributable_markers") or []
+        mod_l = modified_lines_by_sha[raw_sha]
+        enc_l = enclosing_lines_by_sha[raw_sha]
+        ctx_l = context_lines_by_sha[raw_sha]
+        sym_sc = symbol_origin_score_by_sha[raw_sha]
         candidates.append({
             "sha": csha,
             "landing_commit": landing_sha,
-            "blamed_lines": blamed_lines_by_sha[landing_sha or csha],
-            "blamed_score": blamed_score_by_sha[landing_sha or csha],
+            "blamed_lines": blamed_lines_by_sha[raw_sha],
+            "blamed_score": blamed_score_by_sha[raw_sha],
+            "modified_lines": mod_l,
+            "enclosing_lines": enc_l,
+            "context_lines": ctx_l,
+            "symbol_origin_score": sym_sc,
+            "context_only": bool(mod_l == 0 and enc_l == 0 and sym_sc == 0 and ctx_l > 0),
             "paths": paths_hit,
             "date": c_date,
             "pre_ai_era": pre_ai,
@@ -719,6 +1114,14 @@ def trace_fix_to_candidates(
         "fix_parent": parent,
         "hunks_total": len(hunks),
         "hunks_inspected": hunks_blamed,
+        "advisory_path_scoped": advisory_path_scoped,
+        "distinct_prod_files_count": len(distinct_prod_files),
+        "pure_insertion_prod_files_count": len(pure_insertion_files),
+        "prod_added_lines_total": prod_added_lines_total,
+        "prod_deleted_lines_total": prod_deleted_lines_total,
+        "modified_lines_total": all_modified_lines_total,
+        "pure_insertion_only_fix": pure_insertion_only_fix,
+        "added_guard_symbols": added_guard_symbols,
         "candidates": candidates,
         "any_candidate_has_ai_marker": any(c["has_attributable_ai_marker"] for c in candidates),
         "all_candidates_pre_ai_era": bool(candidates) and all(c["pre_ai_era"] for c in candidates),
@@ -792,10 +1195,20 @@ def build_case_dossier(
     advisory_ids = info.get("advisory_ids") or []
     cutoff = info.get("cutoff")
 
-    # 1. Deterministic multi-source advisory lifecycle & artifact extraction
+    # 1. Deterministic multi-source advisory lifecycle, authority, & artifact extraction
     advisory_summary = advisory_lifecycle.reconcile_advisory_packet(case_dir / "inputs", advisory_ids, cutoff=cutoff)
+    adv_intel = _extract_advisory_intelligence(case_dir / "inputs", advisory_summary)
     adv_text = _read_packet_advisory_texts(case_dir / "inputs", advisory_summary)
+    if adv_intel.get("extra_repo_advisory_text"):
+        adv_text = (adv_text + "\n" + adv_intel["extra_repo_advisory_text"]).strip()
     code_hints = extract_code_hints_from_text(adv_text)
+    for pf in adv_intel.get("program_files") or []:
+        if pf not in code_hints["files"]:
+            code_hints["files"].insert(0, pf)
+    for pr in adv_intel.get("program_routines") or []:
+        if pr not in code_hints["symbols"]:
+            code_hints["symbols"].insert(0, pr)
+    all_advisory_ids = list(dict.fromkeys([*advisory_ids, *(adv_intel.get("referenced_ghsas") or [])]))
     first_party_ai_hits = ai_markers.scan_first_party_text(adv_text)
     adv_ref_urls = [c.get("url") for c in (advisory_summary.get("artifacts") or {}).get("commit_refs") or [] if c.get("url")] + [
         p.get("url") for p in (advisory_summary.get("artifacts") or {}).get("pr_refs") or [] if p.get("url")
@@ -804,7 +1217,7 @@ def build_case_dossier(
         info.get("repo"), advisory_text=adv_text, advisory_refs=adv_ref_urls
     )
 
-    # 2. Local git clone forensics with 4-tier fix/BIC discovery
+    # 2. Local git clone forensics with 5-tier fix/BIC discovery
     clone = Path(repo_path).resolve() if repo_path else _find_local_clone(info.get("repo"))
     repo_tags = (
         radar_git.git(clone, "tag", "-l", check=False).splitlines()
@@ -820,11 +1233,13 @@ def build_case_dossier(
         "available": bool(clone),
         "discovery_strategy": None,
         "code_hints": code_hints,
+        "advisory_authority": {k: v for k, v in adv_intel.items() if k != "extra_repo_advisory_text"},
         "first_party_ai_hits": first_party_ai_hits,
         "repo_classification": repo_classification,
         "registry_compromise": registry_compromise,
         "advisory_text_excerpt": adv_text[:2000],
         "advisory_ref_urls": adv_ref_urls[:20],
+        "extra_fp_traps": [],
     }
 
     if clone and clone.exists():
@@ -870,38 +1285,135 @@ def build_case_dossier(
                         git_forensics["pr_commits_resolved"] = pr_shas
                         git_forensics["discovery_strategy"] = "offline_pr_lookup"
 
-            # Strategy 2C: Tag/version-range diff scoring
+            # Strategy 2C: Tag/version-range diff scoring with ambiguity guard
             if not fix_sha and arts.get("fixed_versions"):
-                ver_fixes = resolve_fix_from_version_range(clone, arts["fixed_versions"], code_hints, advisory_ids)
+                ver_fixes = resolve_fix_from_version_range(
+                    clone, arts["fixed_versions"], code_hints, all_advisory_ids,
+                    repo_slug=info.get("repo"), advisory_text=adv_text,
+                )
                 git_forensics["version_range_fix_candidates"] = ver_fixes
                 if ver_fixes:
-                    fix_sha = ver_fixes[0]["sha"]
-                    git_forensics["discovery_strategy"] = "version_range_tag_search"
+                    top_v = ver_fixes[0]
+                    sec_score = ver_fixes[1]["score"] if len(ver_fixes) > 1 else 0
+                    unambiguous = top_v["score"] >= 80 or (top_v["score"] >= 45 and top_v["score"] - sec_score >= 15)
+                    if unambiguous:
+                        fix_sha = top_v["sha"]
+                        git_forensics["discovery_strategy"] = "version_range_tag_search"
+                    else:
+                        git_forensics["extra_fp_traps"].append({
+                            "code": "AMBIGUOUS_FIX_CANDIDATES",
+                            "severity": "high",
+                            "detail": (
+                                f"Version-range fix search did not yield a unique high-confidence match "
+                                f"(top score={top_v['score']}, second={sec_score}); refusing to guess fix_sha."
+                            ),
+                        })
 
-            blame_trace = trace_fix_to_candidates(clone, fix_sha, code_hints=code_hints, session=sess) if fix_sha else None
+            # Strategy 2C.5: Repo-wide commit message grep for CVE/GHSA identifiers (fallback when tags don't isolate)
+            if not fix_sha:
+                grep_fixes = resolve_fix_by_advisory_grep(clone, all_advisory_ids)
+                if grep_fixes:
+                    git_forensics["advisory_grep_fix_candidates"] = grep_fixes
+                    fix_sha = grep_fixes[0]["sha"]
+                    git_forensics["discovery_strategy"] = "repo_advisory_id_grep"
+                    # Remove ambiguity trap if explicit advisory ID grep uniquely located the fix commit
+                    git_forensics["extra_fp_traps"] = [
+                        t for t in git_forensics["extra_fp_traps"] if t["code"] != "AMBIGUOUS_FIX_CANDIDATES"
+                    ]
+
+            blame_trace = (
+                trace_fix_to_candidates(
+                    clone, fix_sha, code_hints=code_hints, repo_slug=info.get("repo"), session=sess,
+                )
+                if fix_sha else None
+            )
             git_forensics["blame_trace"] = blame_trace
 
-            # Pick best candidate introducer without AI-marker confirmation bias (with Strategy 2D fallback)
+            # Zero-bias candidate selection: NEVER override a higher-evidence human origin with a lower-scored AI commit
             intro_sha = None
             landing_sha = None
             cand_paths: list[str] = []
+            chosen_cand: dict | None = None
             if intro_hint:
                 intro_sha = sess.resolve_commit(intro_hint)
             elif blame_trace and blame_trace.get("candidates"):
-                top = blame_trace["candidates"][0]
-                top_paths = set(top.get("paths") or [])
-                # Consider an AI-marked modifier only when it directly modified the SAME production
-                # file as the top blamed commit with comparable blame weight (e.g., incomplete AI fix).
-                same_file_ai = [
-                    c for c in blame_trace["candidates"]
-                    if c["has_attributable_ai_marker"]
-                    and (set(c.get("paths") or []) & top_paths)
-                    and c["blamed_score"] * 2 >= top["blamed_score"]
-                ]
-                chosen = same_file_ai[0] if same_file_ai else top
-                intro_sha = chosen["sha"]
-                landing_sha = chosen.get("landing_commit")
-                cand_paths = chosen.get("paths") or []
+                chosen_cand = blame_trace["candidates"][0]
+                intro_sha = chosen_cand["sha"]
+                landing_sha = chosen_cand.get("landing_commit")
+                cand_paths = chosen_cand.get("paths") or []
+                if chosen_cand.get("has_attributable_ai_marker") and chosen_cand.get("context_only"):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "PURE_INSERTION_CONTEXT_ONLY",
+                        "severity": "high",
+                        "detail": (
+                            f"Candidate {intro_sha[:12]} appeared only on adjacent context lines of a pure-insertion fix hunk "
+                            "and owns neither deleted/modified lines nor the enclosing function definition."
+                        ),
+                    })
+                elif (
+                    chosen_cand.get("has_attributable_ai_marker")
+                    and chosen_cand.get("modified_lines", 0) == 0
+                    and chosen_cand.get("enclosing_lines", 0) == 0
+                    and chosen_cand.get("symbol_origin_score", 0) > 0
+                ):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "APPEND_ONLY_SYMBOL_TRACE",
+                        "severity": "high",
+                        "detail": (
+                            f"Candidate {intro_sha[:12]} was matched via symbol-origin tracing from a pure-insertion "
+                            "or append-only repair (0 modified/enclosing lines); run Tier-1 semantic verification."
+                        ),
+                    })
+                elif (
+                    chosen_cand.get("has_attributable_ai_marker")
+                    and chosen_cand.get("modified_lines", 0) == 0
+                    and (blame_trace.get("distinct_prod_files_count") or 0) >= 3
+                ):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "MULTI_FILE_PURE_INSERTION_FIX",
+                        "severity": "high",
+                        "detail": (
+                            f"Repair spans {blame_trace.get('distinct_prod_files_count')} production files and candidate "
+                            f"{intro_sha[:12]} owns zero deleted/modified lines; verify underlying vulnerable sink before AI attribution."
+                        ),
+                    })
+                elif (
+                    chosen_cand.get("has_attributable_ai_marker")
+                    and (blame_trace.get("distinct_prod_files_count") or 0) >= 4
+                    and (blame_trace.get("pure_insertion_prod_files_count") or 0) >= 2
+                    and (blame_trace.get("prod_added_lines_total") or 0) >= 70
+                    and (blame_trace.get("prod_added_lines_total") or 0) >= 8 * max(blame_trace.get("prod_deleted_lines_total") or 0, 1)
+                ):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "WIDE_MULTI_FILE_HARDENING_FIX",
+                        "severity": "high",
+                        "detail": (
+                            f"Repair adds {blame_trace.get('prod_added_lines_total')} lines vs {blame_trace.get('prod_deleted_lines_total')} "
+                            f"deleted lines across {blame_trace.get('distinct_prod_files_count')} production files "
+                            f"({blame_trace.get('pure_insertion_prod_files_count')} pure-insertion guard files); "
+                            "line blame on wiring edits cannot establish defect introduction without sink verification."
+                        ),
+                    })
+                elif (
+                    chosen_cand.get("has_attributable_ai_marker")
+                    and (blame_trace.get("distinct_prod_files_count") or 0) >= 3
+                    and (blame_trace.get("pure_insertion_prod_files_count") or 0) >= 2
+                    and len(cand_paths) * 3 <= (blame_trace.get("distinct_prod_files_count") or 0)
+                    and not any(
+                        p.lower().endswith(hf.lower())
+                        for p in cand_paths
+                        for hf in (code_hints.get("files") or [])
+                    )
+                ):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "MULTI_FILE_PARTIAL_MODIFICATION_FIX",
+                        "severity": "high",
+                        "detail": (
+                            f"Repair spans {blame_trace.get('distinct_prod_files_count')} production files "
+                            f"({blame_trace.get('pure_insertion_prod_files_count')} pure-insertion guard files), while "
+                            f"AI candidate {intro_sha[:12]} only touches {cand_paths}; verify true sink before AI attribution."
+                        ),
+                    })
             else:
                 # Strategy 2D: Unpatched / no-fix symbol & path history discovery (skip PoC/non-product repos)
                 repo_meta = evidence_gap_resolver.detect_non_product_repo(info.get("repo"))
@@ -915,6 +1427,54 @@ def build_case_dossier(
                         intro_sha = sym_cands[0]["sha"]
                         cand_paths = sym_cands[0].get("matched_paths") or []
                         git_forensics["discovery_strategy"] = git_forensics["discovery_strategy"] or "advisory_symbol_history"
+
+            # Check fix-commit defense-in-depth wording and third-party unreviewed CNA authority
+            if fix_sha:
+                fix_info = sess.commit_info(fix_sha)
+                fix_msg = fix_info.get("message") or fix_info.get("subject") or ""
+                if DEFENSE_IN_DEPTH_FIX_RE.search(fix_msg):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "DEFENSE_IN_DEPTH_FIX",
+                        "severity": "high",
+                        "detail": "Repair commit message describes defense-in-depth / unchanged existing enforcement; verify claim validity before attributing defect.",
+                    })
+                fix_adv_ids = {m.upper() for m in ADVISORY_ID_IN_MSG_RE.findall(fix_msg)}
+                if (
+                    len(fix_adv_ids) >= 2
+                    and blame_trace
+                    and not blame_trace.get("advisory_path_scoped")
+                    and (blame_trace.get("distinct_prod_files_count") or 0) >= 2
+                ):
+                    git_forensics["extra_fp_traps"].append({
+                        "code": "MULTI_ADVISORY_BUNDLED_FIX",
+                        "severity": "high",
+                        "detail": (
+                            f"Repair commit bundles {len(fix_adv_ids)} distinct advisories ({sorted(fix_adv_ids)[:4]}) "
+                            "across multiple production files without advisory-scoped file matching; verify per-advisory hunk before attributing."
+                        ),
+                    })
+            if adv_intel.get("is_unreviewed_third_party_cna"):
+                git_forensics["extra_fp_traps"].append({
+                    "code": "UNREVIEWED_THIRD_PARTY_CNA",
+                    "severity": "high",
+                    "detail": (
+                        f"Third-party CNA ({adv_intel['cna_short_names']}) with unreviewed GHSA and no maintainer "
+                        "repository advisory; requires semantic mechanism verification to avoid FALSE_POSITIVE attribution."
+                    ),
+                })
+
+            # Enumerate repo-level zero-AI proof & AI commits touching affected paths before fix
+            _, ai_entries = sess.ai_commit_index()
+            ai_shas = {e["sha"] for e in ai_entries}
+            git_forensics["repo_ai_commits_count"] = len(ai_shas)
+            if cand_paths and fix_sha:
+                path_shas = set(
+                    radar_git.git(
+                        clone, "log", "--no-merges", "--format=%H", f"{fix_sha}^", "--", *cand_paths[:6], check=False
+                    ).split()
+                )
+                path_ai = sorted(path_shas & ai_shas)
+                git_forensics["affected_paths_ai_commits_before_fix"] = path_ai[:20]
 
             if intro_sha:
                 bic_ver = radar_git.verify_bic_forensics(
@@ -942,6 +1502,14 @@ def build_case_dossier(
                     )
                 bic_ver["landing_commit"] = landing_sha
                 bic_ver["candidate_paths"] = cand_paths
+                if git_forensics["extra_fp_traps"]:
+                    existing_codes = {t["code"] for t in bic_ver.get("fp_traps") or []}
+                    for extra_t in git_forensics["extra_fp_traps"]:
+                        if extra_t["code"] not in existing_codes:
+                            bic_ver.setdefault("fp_traps", []).append(extra_t)
+                            existing_codes.add(extra_t["code"])
+                anti_suppressed = bool((bic_ver.get("anti_attribution_policy") or {}).get("suppressed"))
+                bic_ver["zero_ai_repo_proof"] = bool(len(ai_shas) == 0 and not anti_suppressed)
                 if bic_ver.get("suggested_ai_marker_state") == "PRESENT":
                     bic_ver["prior_human_origin"] = _detect_prior_human_origin(clone, intro_sha, cand_paths, session=sess)
                 else:
@@ -954,7 +1522,10 @@ def build_case_dossier(
     # 3. Calibrated pre-analysis routing recommendation
     bic_ver = git_forensics.get("bic_verification")
     blame = git_forensics.get("blame_trace")
-    fp_traps = (bic_ver or {}).get("fp_traps") or []
+    fp_traps = list((bic_ver or {}).get("fp_traps") or [])
+    for extra_t in git_forensics.get("extra_fp_traps") or []:
+        if not any(t["code"] == extra_t["code"] for t in fp_traps):
+            fp_traps.append(extra_t)
     trap_codes = [t["code"] for t in fp_traps]
 
     if advisory_summary.get("shared_claim_status") == "CLAIM_REFUTED":
@@ -1243,7 +1814,14 @@ def analyze_new_case(
 
         # Rule 3: Blocking FP trap on a candidate with AI marker -> DO NOT promote to AI!
         if (intro_attr or universal_ai_squash) and blocking_hits:
-            if any(t in blocking_hits for t in ("UNRELEASED_VULNERABLE_WINDOW", "PURE_RENAME_OR_MOVE", "CONFIG_ONLY_COMMIT", "MIXED_AI_SQUASH", "LARGE_MIGRATION_OR_REFORMAT")):
+            if any(t in blocking_hits for t in (
+                "UNRELEASED_VULNERABLE_WINDOW", "PURE_RENAME_OR_MOVE", "CONFIG_ONLY_COMMIT",
+                "MIXED_AI_SQUASH", "LARGE_MIGRATION_OR_REFORMAT", "PURE_INSERTION_CONTEXT_ONLY",
+                "MULTI_FILE_PURE_INSERTION_FIX", "MULTI_FILE_PARTIAL_MODIFICATION_FIX",
+                "WIDE_MULTI_FILE_HARDENING_FIX", "MULTI_ADVISORY_BUNDLED_FIX",
+                "APPEND_ONLY_SYMBOL_TRACE", "DEFENSE_IN_DEPTH_FIX", "UNREVIEWED_THIRD_PARTY_CNA",
+                "AMBIGUOUS_FIX_CANDIDATES", "NON_CAUSAL_MINOR_AI_CARRIER",
+            )):
                 verdict = "EVIDENCE_GAP"
                 confidence = "EVIDENCE_GAP"
                 gap_reason = f"Candidate {intro_sha[:12]} triggered blocking false-positive trap(s): {', '.join(blocking_hits)}."

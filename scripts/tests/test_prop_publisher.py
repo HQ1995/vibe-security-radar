@@ -1253,15 +1253,6 @@ def test_pb11_build_case_rejects_falsy_non_dict_code_evidence(
         publish_tp_ledger.build_case(row, publish_tp_ledger.Overlays())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AttributeError,
-    reason=(
-        "Latent bug in scripts/publish_tp_ledger.py:1601: "
-        "(row.get('code_evidence') or {}).get('ai_marker') raises AttributeError on "
-        "truthy non-dict code_evidence before reaching the ValueError guard at line 1632."
-    ),
-)
 @settings(deadline=None, max_examples=40)
 @given(
     bad_ev=st.one_of(

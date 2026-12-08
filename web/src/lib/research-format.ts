@@ -43,7 +43,9 @@ const AI_FAMILY_ICON_KEYS: Readonly<Record<string, string>> = {
 };
 
 export function getAiFamilyIconKey(family: string | null): string {
-  return family ? (AI_FAMILY_ICON_KEYS[family] ?? "unknown_ai") : "unknown_ai";
+  return family && Object.hasOwn(AI_FAMILY_ICON_KEYS, family)
+    ? AI_FAMILY_ICON_KEYS[family]
+    : "unknown_ai";
 }
 
 function officialIds(item: CaseIdentity): {

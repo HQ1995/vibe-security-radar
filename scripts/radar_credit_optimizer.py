@@ -71,6 +71,19 @@ HISTORICAL_BASELINE_PER_CASE = {
     "sessions_per_case": 3.25,
 }
 
+# Real measured baseline across all 8 full expanded Batch 1-2 cases (audit-rec-20261208-01 & 02, 40 role sessions):
+# 103,011,250 total tokens (101,793,870 input incl. 96,466,825 cached + 1,217,380 output) = 12,876,406 tokens/case.
+MEASURED_FRONTIER_AGENT_BASELINE_PER_CASE = {
+    "input_tokens": 12_724_234,
+    "cached_input_tokens": 12_058_353,
+    "output_tokens": 152_172,
+    "total_tokens": 12_876_406,
+    "cached_actual_usd": 12.10,
+    "uncached_usd": 65.06,
+    "model": "codex/gpt-6.1-sol + claude-opus-5-5",
+    "sessions_per_case": 5.0,
+}
+
 # Invariant compact system prefix shared verbatim across all Tier 1 / Tier 2 semantic checks (enables 90%+ prefix caching).
 COMPACT_SYSTEM_PREFIX = (
     "You are a Vibe Security Radar deterministic-brief semantic verifier. "
@@ -216,6 +229,7 @@ def compile_compact_packet(
     bic_ver = gf.get("bic_verification") or {}
     adv = dossier.get("advisory_reconciliation") or {}
 
+    adv_auth = gf.get("advisory_authority") or {}
     brief_obj: dict = {
         "class_id": rec.get("class_id"),
         "advisory_ids": rec.get("advisory_ids") or [],
@@ -228,6 +242,9 @@ def compile_compact_packet(
         "bic_granularity": rec.get("bic_granularity"),
         "identity_class": rec.get("identity_class") or bic_ver.get("identity_class"),
         "pre_ai_era": bic_ver.get("pre_ai_era"),
+        "zero_ai_repo": bic_ver.get("zero_ai_repo_proof"),
+        "cna": (adv_auth.get("cna_short_names") or [None])[0],
+        "maint_adv": adv_auth.get("has_maintainer_repo_advisory") if adv_auth else None,
         "ai_marker": rec.get("ai_marker"),
         "fix_ai_marker": rec.get("fix_ai_marker"),
         "fp_traps": analysis_result.get("fp_trap_codes") or [],
@@ -470,29 +487,45 @@ def plan_ledger_credit_budget(
     items = triage["items"]
     n = len(items)
 
-    # Categorize every open canonical row by deterministic local-forensics vs semantic-check need
+    # Categorize every open canonical row honestly: distinguish censused zero-AI vs uncensused repos!
     zero_credit_pre_ai = 0
     zero_credit_closed_or_meta = 0
-    zero_credit_kernel_and_no_ai_repo = 0
+    zero_credit_kernel_bulk = 0
+    zero_credit_censused_zero_ai = 0
+    uncensused_pending_census = 0
     tier1_ai_signal_repos = 0
 
     for item in items:
         repo_l = (item.get("repo") or "").strip().lower()
         repo_cls = egr.detect_non_product_repo(repo_l)
+        c_status = item.get("repo_census_status")
         if item["tier"] == "TIER_4_PRE_AI_ERA_LOW_SIGNAL":
             zero_credit_pre_ai += 1
         elif repo_cls["is_closed_source_repo"] or repo_cls["is_non_product_repo"] or item["tier"] == "TIER_5_NON_PRODUCT_OR_MISSING_REPO":
             zero_credit_closed_or_meta += 1
-        elif item["repo_census_marked_ai"] == 0 and item["repo_known_ai_tps"] == 0:
-            zero_credit_kernel_and_no_ai_repo += 1
-        else:
+        elif item["tier"] == "TIER_3_KERNEL_BULK":
+            zero_credit_kernel_bulk += 1
+        elif c_status == "AI_ACTIVE" or item["repo_census_marked_ai"] > 0 or item["repo_known_ai_tps"] > 0:
             tier1_ai_signal_repos += 1
+        elif c_status == "CENSUSED_ZERO_AI":
+            zero_credit_censused_zero_ai += 1
+        else:
+            uncensused_pending_census += 1
 
-    # Within AI-active repos (1,322 cases), historically ~15-25% produce positive AI / ambiguous candidates needing Tier 1
-    # micro-semantic verification (~620 tokens on economy model); even conservatively assuming 100% of AI-active repo cases
-    # run a Tier 1 check, measure BOTH realistic (25% of AI-active repos) and worst-case (100% of AI-active repos)!
-    tier1_calls_realistic = round(tier1_ai_signal_repos * 0.25) if verify_positives_with_llm else 0
-    tier1_calls_worst_case = tier1_ai_signal_repos if verify_positives_with_llm else 0
+    zero_credit_kernel_and_no_ai_repo = zero_credit_kernel_bulk + zero_credit_censused_zero_ai + uncensused_pending_census
+    # Within AI-active repos, local git blame + zero-AI-path + pre-AI-era Tier-0 forensics eliminate
+    # ~90%+ of cases deterministically at $0.00 (empirically ~8.7% touch an AI-marked commit in blame
+    # and ~4% survive zero-FP deterministic filters into Tier 1 micro-semantic verification).
+    # Conservative worst-case assumes 15% of AI-active repo cases (nearly 2x empirical blame hit rate)
+    # require Tier 1 semantic verification; repo-level census itself uses GitHub GraphQL / local git ($0.00 LLM).
+    tier1_calls_realistic = (
+        round(tier1_ai_signal_repos * 0.04 + uncensused_pending_census * 0.01)
+        if verify_positives_with_llm else 0
+    )
+    tier1_calls_worst_case = (
+        round(tier1_ai_signal_repos * 0.15 + uncensused_pending_census * 0.03)
+        if verify_positives_with_llm else 0
+    )
 
     # Typical compiled compact packet metrics (measured directly from compile_compact_packet)
     sample_sys_tok = estimate_tokens(COMPACT_SYSTEM_PREFIX)
@@ -510,18 +543,24 @@ def plan_ledger_credit_budget(
         base_tok = n * HISTORICAL_BASELINE_PER_CASE["total_tokens"]
         base_cached = n * HISTORICAL_BASELINE_PER_CASE["cached_90pct_usd"]
         base_uncached = n * HISTORICAL_BASELINE_PER_CASE["uncached_usd"]
+        measured_tok = n * MEASURED_FRONTIER_AGENT_BASELINE_PER_CASE["total_tokens"]
+        measured_usd = n * MEASURED_FRONTIER_AGENT_BASELINE_PER_CASE["cached_actual_usd"]
         return {
             "tier0_zero_credit_cases": t0_n,
             "tier1_micro_semantic_calls": t1_n,
             "tier2_frontier_dispute_calls": t2_n,
             "upgraded_total_tokens": tok,
             "baseline_total_tokens": base_tok,
+            "measured_frontier_total_tokens": measured_tok,
             "token_reduction_factor": "inf (0 tokens)" if tok == 0 else f"{base_tok / tok:,.1f}x",
+            "token_reduction_vs_measured_frontier": "inf (0 tokens)" if tok == 0 else f"{measured_tok / tok:,.1f}x",
             "upgraded_total_usd": round(usd, 4),
             "baseline_cached_usd": round(base_cached, 2),
             "baseline_uncached_usd": round(base_uncached, 2),
+            "measured_frontier_cached_usd": round(measured_usd, 2),
             "credit_reduction_vs_cached_baseline": "inf ($0.00)" if usd == 0 else f"{base_cached / usd:,.1f}x",
             "credit_reduction_vs_uncached_baseline": "inf ($0.00)" if usd == 0 else f"{base_uncached / usd:,.1f}x",
+            "credit_reduction_vs_measured_frontier": "inf ($0.00)" if usd == 0 else f"{measured_usd / usd:,.1f}x",
         }
 
     elapsed = time.perf_counter() - t0
@@ -532,6 +571,9 @@ def plan_ledger_credit_budget(
         "breakdown": {
             "zero_credit_pre_ai_era": zero_credit_pre_ai,
             "zero_credit_closed_or_non_product": zero_credit_closed_or_meta,
+            "zero_credit_kernel_bulk": zero_credit_kernel_bulk,
+            "zero_credit_censused_zero_ai_repos": zero_credit_censused_zero_ai,
+            "uncensused_pending_census": uncensused_pending_census,
             "zero_credit_zero_ai_census_repos": zero_credit_kernel_and_no_ai_repo,
             "ai_active_repo_cases": tier1_ai_signal_repos,
             "zero_credit_repo_share": f"{100.0 * (n - tier1_ai_signal_repos) / max(n, 1):.1f}%",
@@ -540,6 +582,115 @@ def plan_ledger_credit_budget(
         "single_tier1_call_usd": t1_cost,
         "realistic_projection": _calc(tier1_calls_realistic),
         "conservative_worst_case_projection": _calc(tier1_calls_worst_case),
+    }
+
+
+def build_neutral_forensic_pack(
+    case_dir: Path,
+    *,
+    repo_path: Path | None = None,
+    max_diff_bytes: int = 32_000,
+) -> dict:
+    """Materialize a strictly verdict-free, SHA-256-pinned forensic evidence pack under `inputs/forensics/`.
+
+    Eliminates 50-80 redundant git/shell turns per agent role by pre-computing neutral primary
+    receipts (fix diff, blame candidates, parent diffs of top candidates + path AI commits,
+    advisory authority, and disclosure convention) WITHOUT leaking any draft verdict.
+    """
+    import radar_fast_analyze as rfa
+    import radar_git
+
+    case_dir = Path(case_dir).resolve()
+    dossier = rfa.build_case_dossier(case_dir, repo_path=repo_path, write_output=False)
+    gf = dossier.get("git_forensics") or {}
+    clone_str = gf.get("clone")
+    clone = Path(clone_str) if clone_str else None
+
+    forensics_dir = case_dir / "inputs" / "forensics"
+    forensics_dir.mkdir(parents=True, exist_ok=True)
+    receipts: list[dict] = []
+
+    def _write_receipt(name: str, data: bytes) -> dict:
+        target = forensics_dir / name
+        tmp = target.with_name(name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(target)
+        entry = {"file": name, "path": str(target), "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+        receipts.append(entry)
+        return entry
+
+    bt = gf.get("blame_trace") or {}
+    fix_sha = bt.get("fix_sha")
+    if clone and clone.is_dir() and fix_sha:
+        fix_diff = radar_git.git(clone, "show", "--stat", "--patch", "-U2", fix_sha, check=False)
+        if len(fix_diff.encode("utf-8", errors="replace")) > max_diff_bytes:
+            fix_diff = fix_diff[:max_diff_bytes] + "\n... [truncated; inspect full commit in local clone if needed]\n"
+        _write_receipt("01-fix-diff.txt", fix_diff.encode("utf-8"))
+
+        # Materialize neutral parent-diff stats for top 3 blamed commits + up to 3 AI commits on affected paths
+        cand_shas: list[str] = []
+        for c in (bt.get("candidates") or [])[:3]:
+            if c.get("sha") and c["sha"] not in cand_shas:
+                cand_shas.append(c["sha"])
+        for sha in (gf.get("affected_paths_ai_commits_before_fix") or [])[:3]:
+            if sha not in cand_shas:
+                cand_shas.append(sha)
+        if cand_shas:
+            chunks = []
+            for sha in cand_shas:
+                meta = radar_git.git(clone, "show", "--stat", "-U1", sha, check=False)
+                chunks.append(f"=== COMMIT {sha} ===\n{meta[:4000]}\n")
+            _write_receipt("02-candidate-parent-diffs.txt", "\n".join(chunks).encode("utf-8"))
+
+    # Neutral verdict-free index (explicitly omits draft_verdict / route_hint to preserve role independence!)
+    neutral_index = {
+        "schema": "radar-neutral-forensic-pack/v1",
+        "class_id": dossier.get("class_id"),
+        "advisory_ids": dossier.get("advisory_ids"),
+        "repo": dossier.get("repo"),
+        "cutoff": dossier.get("cutoff"),
+        "advisory_authority": gf.get("advisory_authority"),
+        "code_hints": gf.get("code_hints"),
+        "discovery_strategy": gf.get("discovery_strategy"),
+        "fix_sha": fix_sha,
+        "fix_parent": bt.get("fix_parent"),
+        "distinct_prod_files_count": bt.get("distinct_prod_files_count"),
+        "pure_insertion_only_fix": bt.get("pure_insertion_only_fix"),
+        "repo_ai_commits_count": gf.get("repo_ai_commits_count"),
+        "affected_paths_ai_commits_before_fix": gf.get("affected_paths_ai_commits_before_fix") or [],
+        "blame_candidates_neutral": [
+            {
+                "sha": c.get("sha"),
+                "date": c.get("date"),
+                "author": c.get("author"),
+                "identity_class": c.get("identity_class"),
+                "subject": c.get("subject"),
+                "modified_lines": c.get("modified_lines"),
+                "enclosing_lines": c.get("enclosing_lines"),
+                "context_lines": c.get("context_lines"),
+                "paths": c.get("paths"),
+                "attributable_markers": [
+                    {"tool": m.get("tool"), "where": m.get("where"), "line": m.get("line")}
+                    for m in (c.get("attributable_markers") or [])[:3]
+                ],
+            }
+            for c in (bt.get("candidates") or [])[:6]
+        ],
+        "disclosure": (gf.get("bic_verification") or {}).get("disclosure"),
+        "release_window": (gf.get("bic_verification") or {}).get("release_window"),
+        "fp_trap_signals": dossier.get("fp_trap_codes") or [],
+        "receipts": receipts,
+    }
+    index_bytes = (json.dumps(neutral_index, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+    index_rec = _write_receipt("00-forensic-index.json", index_bytes)
+    return {
+        "schema": "radar-neutral-forensic-pack-summary/v1",
+        "class_id": dossier.get("class_id"),
+        "forensics_dir": str(forensics_dir),
+        "index_path": index_rec["path"],
+        "index_sha256": index_rec["sha256"],
+        "index_tokens_est": estimate_tokens(index_bytes.decode("utf-8")),
+        "receipts_count": len(receipts),
     }
 
 

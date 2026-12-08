@@ -54,19 +54,34 @@ class Watch:
         }
         self.token_budget_exceeded: dict[str, int] | None = None
 
+    @staticmethod
+    def _as_int(value) -> int:
+        if isinstance(value, bool) or value is None:
+            return 0
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0
+
     def _record_usage(self, event: dict) -> None:
+        resp = event.get("response")
+        item = event.get("item")
         usage = (
             event.get("usage")
-            or (event.get("response") or {}).get("usage")
-            or (event.get("item") or {}).get("usage")
+            or (resp.get("usage") if isinstance(resp, dict) else None)
+            or (item.get("usage") if isinstance(item, dict) else None)
         )
         if not isinstance(usage, dict):
             return
-        in_tok = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        details = usage.get("input_tokens_details") or {}
-        cached_tok = int(usage.get("cached_input_tokens") or (details.get("cached_tokens") if isinstance(details, dict) else 0) or 0)
-        out_tok = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
-        tot_tok = int(usage.get("total_tokens") or (in_tok + out_tok))
+        in_tok = self._as_int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        details = usage.get("input_tokens_details")
+        cached_tok = self._as_int(
+            usage.get("cached_input_tokens")
+            or (details.get("cached_tokens") if isinstance(details, dict) else 0)
+            or 0
+        )
+        out_tok = self._as_int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        tot_tok = self._as_int(usage.get("total_tokens") or (in_tok + out_tok))
         if in_tok <= 0 and out_tok <= 0 and tot_tok <= 0:
             return
         self.usage["input_tokens"] += max(0, in_tok)
@@ -86,8 +101,8 @@ class Watch:
         if event.get("type") == "thread.started":
             self.thread = event.get("thread_id")
         self._record_usage(event)
-        item = event.get("item") or {}
-        if event.get("type") != "item.started" or item.get("type") not in ("command_execution", "mcp_tool_call"):
+        item = event.get("item")
+        if not isinstance(item, dict) or event.get("type") != "item.started" or item.get("type") not in ("command_execution", "mcp_tool_call"):
             return
         key = json.dumps([item.get("type"), item.get("command"), item.get("server"), item.get("tool"),
                           item.get("arguments")], sort_keys=True)

@@ -253,16 +253,15 @@ def test_gg35_command_guards_bwrap_flags_and_hidden_siblings(
 _SAFE_TOML_STR = st.text(
     alphabet=st.characters(
         min_codepoint=0x20,
-        max_codepoint=0x2FFF,
-        blacklist_characters="\x7f",
+        max_codepoint=0x10FFFF,
         blacklist_categories=("Cs",),
     ),
     min_size=0,
     max_size=20,
-).map(lambda s: s + '\\"\n\t' if len(s) % 5 == 0 else s)
+).map(lambda s: s + '\\"\n\t\x7f' if len(s) % 5 == 0 else s)
 
 _SAFE_TOML_KEY = st.text(
-    alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./ \u00e9",
+    alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./ \u00e9\U0001f600",
     min_size=1,
     max_size=14,
 )
@@ -284,10 +283,15 @@ _TOML_VALUE = st.recursive(
 
 
 def _to_toml_inline(item: object) -> str:
+    def _tstr(s: str) -> str:
+        return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
+
     if isinstance(item, dict):
-        return "{" + ", ".join(f"{json.dumps(k, ensure_ascii=False)} = {_to_toml_inline(v)}" for k, v in item.items()) + "}"
+        return "{" + ", ".join(f"{_tstr(k)} = {_to_toml_inline(v)}" for k, v in item.items()) + "}"
     if isinstance(item, list):
         return "[" + ", ".join(_to_toml_inline(v) for v in item) + "]"
+    if isinstance(item, str):
+        return _tstr(item)
     return json.dumps(item, ensure_ascii=False)
 
 
@@ -378,9 +382,12 @@ _SAFE_PARTIAL_EVENT = st.one_of(
         optional={
             "type": st.sampled_from(["thread.started", "item.started", "item.completed", "turn.completed", None, 123]),
             "thread_id": st.one_of(st.none(), st.text(max_size=12)),
-            "response": st.one_of(st.none(), st.just({})),
+            "response": st.one_of(st.none(), st.just({}), st.integers(-5, 5), st.text(max_size=8), st.lists(st.integers(), max_size=2)),
             "item": st.one_of(
                 st.none(),
+                st.integers(-5, 5),
+                st.text(max_size=8),
+                st.lists(st.integers(), max_size=2),
                 st.fixed_dictionaries(
                     {},
                     optional={
@@ -393,18 +400,21 @@ _SAFE_PARTIAL_EVENT = st.one_of(
             "usage": st.one_of(
                 st.none(),
                 st.just({}),
-                st.fixed_dictionaries({"input_tokens": st.integers(-5, 50), "output_tokens": st.integers(-5, 50)}),
+                st.integers(-5, 5),
+                st.fixed_dictionaries({
+                    "input_tokens": st.one_of(st.integers(-5, 50), st.text(max_size=6), st.booleans(), st.none()),
+                    "output_tokens": st.one_of(st.integers(-5, 50), st.text(max_size=6), st.booleans(), st.none()),
+                }),
             ),
         },
     ).map(json.dumps),
 )
 
 
-@settings(deadline=None, max_examples=50)
+@settings(deadline=None, max_examples=60)
 @given(lines=st.lists(_SAFE_PARTIAL_EVENT, min_size=1, max_size=25))
 def test_gg37_watch_crash_freedom_on_arbitrary_text_and_non_dict_json(lines):
-    """GG-37 (010562be0cd, uncommitted): Watch.feed handles invalid JSON, top-level non-dict JSON, and partial dicts without raising."""
-    # Note: truthy non-dict event["response"]/event["item"] or non-int usage strings are a latent crash bug reported separately.
+    """GG-37 (010562be0cd, uncommitted): Watch.feed handles invalid JSON, non-dict top-level/nested fields, and bad token types without raising."""
     watch = role_session.Watch(loop_limit=6, max_tokens=100)
     for line in lines:
         watch.feed(line)

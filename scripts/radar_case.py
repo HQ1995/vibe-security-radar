@@ -511,7 +511,13 @@ def assign_prompt(case: Path, role: str, model: str, host: str | None) -> str:
             f"read-only clones {values['clones']}.\n"
             f"Use `python3 -B {values['skills']}/radar-audit/scripts/radar_git.py <subcommand> --out {values['out']}/evidence` "
             "for commit, parent-diff, landing, release, carrier, PR, advisory, and package receipts.\n"
-            f"Run `python3 -B {values['repo_root']}/scripts/audit_record_gates.py --schema` and "
+            + (
+                f"Neutral pre-computed git receipts exist in `{values['inputs']}/forensics/00-forensic-index.json`; "
+                "read that index and its pinned diffs first to avoid redundant git scans, then verify independently.\n"
+                if (case / 'inputs' / 'forensics' / '00-forensic-index.json').is_file()
+                else ""
+            )
+            + f"Run `python3 -B {values['repo_root']}/scripts/audit_record_gates.py --schema` and "
             f"`python3 -B {values['repo_root']}/scripts/audit_reduction_gate.py --schema` for exact schemas.\n"
             "Defensive analysis only; never contact third-party systems or build working payloads; stop on safety refusal.\n"
             f"{deliver_line}"
@@ -1075,7 +1081,7 @@ def review_of(case: Path, review: dict | None = None) -> dict:
                     sources.add(source)
         for pinned in sealed:
             parts = Path(pinned).relative_to(case).parts
-            if len(parts) > 2 and parts[1] in ('evidence', 'checks'):
+            if (len(parts) > 2 and parts[1] in ('evidence', 'checks')) or (len(parts) > 2 and parts[:2] == ('inputs', 'forensics')):
                 sources.add(pinned)
         if not any(item['path'] in sources for item in evidence):
             raise ValueError('an ACCEPT review must cite a retained advisory, source evidence or a recheck receipt')
@@ -1305,7 +1311,9 @@ def case_bundle(case, record):
             parts = path.relative_to(case).parts
             owned_copy = (path.parent == case / 'inputs' and path.name not in indexed_names
                           and sealed.get(str(owner / 'evidence' / path.name)) == sha)
-            if str(path) in retained or owned_copy or (len(parts) > 2 and parts[1] in ('evidence', 'checks')):
+            if (str(path) in retained or owned_copy
+                    or (len(parts) > 2 and parts[1] in ('evidence', 'checks'))
+                    or (len(parts) > 2 and parts[:2] == ('inputs', 'forensics'))):
                 locations = source_locators(locator)
                 specific = [item for item in locations if item.startswith(path.name + ':')]
                 findings.append((dimension, finding, ' · '.join(specific or locations) or path.name, urls.get(sha), path, sha))
@@ -1522,6 +1530,10 @@ def main() -> int:
     p.add_argument('--run', required=True)
     p.add_argument('--case', required=True)
     p.add_argument('--repo', type=Path)
+    p = sub.add_parser('forensic-pack', help='materialize neutral SHA-256-pinned git receipts under inputs/forensics/ to slash role token spend')
+    p.add_argument('--run', required=True)
+    p.add_argument('--case', required=True)
+    p.add_argument('--repo', type=Path)
     p = sub.add_parser('analyze', help='run end-to-end deterministic new-case analysis with contract synthesis and self-verification')
     p.add_argument('--run', required=True)
     p.add_argument('--case', required=True)
@@ -1575,6 +1587,9 @@ def main() -> int:
         elif args.action == 'dossier':
             import radar_fast_analyze
             result = radar_fast_analyze.build_case_dossier(case_dir(args.run, args.case), repo_path=args.repo)
+        elif args.action == 'forensic-pack':
+            import radar_credit_optimizer
+            result = radar_credit_optimizer.build_neutral_forensic_pack(case_dir(args.run, args.case), repo_path=args.repo)
         elif args.action == 'analyze':
             import radar_fast_analyze
             result = radar_fast_analyze.analyze_new_case(

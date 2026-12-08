@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -11,7 +12,8 @@ DEFAULT_TTL = 7 * 24 * 3600
 
 def load() -> dict:
     try:
-        return json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -24,6 +26,6 @@ def fresh(entry: object, ttl: int = DEFAULT_TTL) -> bool:
     if not isinstance(entry, dict):
         return False
     verified = entry.get("verified_at")
-    if not isinstance(verified_at := verified, (int, float)):
+    if isinstance(verified, bool) or not isinstance(verified, (int, float)) or not math.isfinite(verified):
         return False
-    return time.time() - verified_at < ttl
+    return time.time() - verified < ttl

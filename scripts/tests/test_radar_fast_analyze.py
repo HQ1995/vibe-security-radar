@@ -872,6 +872,250 @@ def test_triage_ledger_excludes_hygiene_ineligible_and_maps_month_lists(tmp_path
     assert by_id["alias-old"]["tier"] == "TIER_4_PRE_AI_ERA_LOW_SIGNAL"
     assert by_id["alias-poc-repo"]["tier"] == "TIER_5_NON_PRODUCT_OR_MISSING_REPO"
     assert by_id["alias-good"]["advisory_month"] == "2026-06"
+    assert by_id["alias-good"]["repo_census_status"] == "UNCENSUSED"
+
+
+def test_zero_fp_guards_pure_insertion_vuldb_defense_in_depth_and_no_ai_bias(tmp_path):
+    """Regression suite for real-world Batch 1-2 AI FP root causes:
+    1. No AI confirmation bias overriding a higher modified-line human origin (nodemailer pattern).
+    2. Pure-insertion blocklist fix traces newly guarded symbol origin, never adjacent AI fix (crawl4ai pattern).
+    3. Unreviewed VulDB CNA + defense-in-depth fix blocks deterministic AI promotion (a2a-java pattern).
+    4. Wide multi-file hardening fix blocks wiring-line AI blame (openssl_encrypt pattern).
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+
+    # 1. Human origin + minor downstream AI refactor -> human origin must win (NOT_AI, 0 AI FP)
+    human_orig = _commit(
+        repo,
+        {
+            "src/mailer.js": "function send(msg) {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  const d = 4;\n  return raw(msg);\n}\n",
+            "src/strategies.py": "class RegexExtractionStrategy:\n    def run(self, p): return p\n",
+            "src/blocklist.py": "FORBIDDEN = {\n    'OldField': {'x'},\n}\n",
+        },
+        "init: core human implementation",
+        "2020-01-01T00:00:00+0000",
+    )
+    _commit(
+        repo,
+        {
+            "src/mailer.js": "function send(msg) {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  const d = 4;\n  return raw(msg.trim());\n}\n",
+            "src/blocklist.py": "FORBIDDEN = {\n    'OldField': {'x'},\n    'PdfField': {'img'},\n}\n",
+        },
+        "fix(security): block PDF image-write fields\n\nCo-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>",
+        "2026-02-01T00:00:00+0000",
+    )
+    _git(repo, "tag", "v1.0.0")
+    fix_mailer = _commit(
+        repo,
+        {"src/mailer.js": "function send(msg) {\n  return safe(msg);\n}\n"},
+        "fix: sanitize send\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+        "2026-03-01T00:00:00+0000",
+    )
+    fix_blocklist = _commit(
+        repo,
+        {
+            "src/blocklist.py": (
+                "FORBIDDEN = {\n"
+                "    'OldField': {'x'},\n"
+                "    'PdfField': {'img'},\n"
+                "    'RegexExtractionStrategy': {'custom'},\n"
+                "}\n"
+            ),
+        },
+        "fix(security): refuse RegexExtractionStrategy from untrusted bodies",
+        "2026-03-02T00:00:00+0000",
+    )
+    # 3. Defense-in-depth + VulDB unreviewed third-party CNA on an AI-authored file
+    _commit(
+        repo,
+        {"src/decorator.java": "public class Decorator {\n  List listTasks(Ctx c) { return store.list(c); }\n}\n"},
+        "feat: add decorator\n\nCo-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>",
+        "2026-03-05T00:00:00+0000",
+    )
+    _git(repo, "tag", "v1.1.0")
+    fix_did = _commit(
+        repo,
+        {"src/decorator.java": "public class Decorator {\n  List listTasks(Ctx c) { check(c); return store.list(c); }\n}\n"},
+        "fix(security): add list gate\n\nPer-task checkRead filtering in the TaskStore list() remains unchanged.",
+        "2026-03-10T00:00:00+0000",
+    )
+    _git(repo, "tag", "v1.2.0")
+
+    run_dir = tmp_path / "run"
+    # Case A: mailer (human 4 deleted lines vs AI 1 deleted line) -> NOT_AI
+    c_mailer = _make_case(run_dir, "001", "alias-zfp-01", ["GHSA-aaaa-1111-2222"], [(
+        "GHSA-aaaa-1111-2222", "https://api.github.com/advisories/GHSA-aaaa-1111-2222",
+        {"ghsa_id": "GHSA-aaaa-1111-2222", "summary": "Flaw in send", "published_at": "2026-03-12T00:00:00Z",
+         "withdrawn_at": None, "references": [f"https://github.com/acme/demo/commit/{fix_mailer}"], "vulnerabilities": []},
+    )])
+    res_a = rfa.analyze_new_case(c_mailer, repo_path=repo, write_output=False)
+    assert res_a["verdict"] == "NOT_AI" and res_a["record"]["introducer_sha"] == human_orig
+
+    # Case B: pure-insertion blocklist fix -> traces RegexExtractionStrategy back to 2020 human commit, NOT adjacent AI PdfField commit!
+    c_blk = _make_case(run_dir, "002", "alias-zfp-02", ["GHSA-aaaa-1111-2223"], [(
+        "GHSA-aaaa-1111-2223", "https://api.github.com/advisories/GHSA-aaaa-1111-2223",
+        {"ghsa_id": "GHSA-aaaa-1111-2223", "summary": "ReDoS via RegexExtractionStrategy", "published_at": "2026-03-12T00:00:00Z",
+         "withdrawn_at": None, "references": [f"https://github.com/acme/demo/commit/{fix_blocklist}"], "vulnerabilities": []},
+    )])
+    res_b = rfa.analyze_new_case(c_blk, repo_path=repo, write_output=False)
+    assert res_b["verdict"] == "NOT_AI" and res_b["record"]["introducer_sha"] == human_orig
+
+    # Case C: VulDB unreviewed CNA + defense-in-depth fix -> MUST NOT emit AI_ROOT_CAUSE, routes to Tier 1 semantic check!
+    c_vuldb = _make_case(run_dir, "003", "alias-zfp-03", ["CVE-2026-99901", "GHSA-aaaa-1111-2224"], [
+        ("CVE-2026-99901-CNA", "https://cveawg.mitre.org/api/cve/CVE-2026-99901", {
+            "cveMetadata": {"cveId": "CVE-2026-99901", "state": "PUBLISHED", "datePublished": "2026-03-11T00:00:00Z"},
+            "containers": {"cna": {
+                "providerMetadata": {"shortName": "VulDB"},
+                "descriptions": [{"lang": "en", "value": "Missing auth in Decorator.listTasks"}],
+                "references": [{"url": f"https://github.com/acme/demo/commit/{fix_did}"}],
+            }},
+        }),
+        ("GHSA-aaaa-1111-2224", "https://api.github.com/advisories/GHSA-aaaa-1111-2224", {
+            "ghsa_id": "GHSA-aaaa-1111-2224", "type": "unreviewed", "summary": "Missing auth in listTasks",
+            "published_at": "2026-03-12T00:00:00Z", "withdrawn_at": None,
+            "references": [f"https://github.com/acme/demo/commit/{fix_did}"], "vulnerabilities": [],
+        }),
+    ])
+    res_c = rfa.analyze_new_case(c_vuldb, repo_path=repo, write_output=False)
+    assert res_c["verdict"] == "EVIDENCE_GAP"
+    assert "DEFENSE_IN_DEPTH_FIX" in res_c["fp_trap_codes"]
+    assert "UNREVIEWED_THIRD_PARTY_CNA" in res_c["fp_trap_codes"]
+    assert res_c["evidence_gap_category"] == "AMBIGUOUS_FIX_OR_UNRESOLVED_MECHANISM"
+    assert res_c["credit_route"]["tier"] == "TIER_1_MICRO_SEMANTIC"
+
+
+def test_zero_fp_guards_route_scoping_bundled_multi_advisory_and_pure_format(tmp_path):
+    """Verify v2.1 real-world zero-FP guards:
+    1. Route-scoped multi-advisory bundled fix (readest #4638 pattern) isolates the advisory's own
+       endpoint route and prevents high-line-count AI edits on another route from causing a false positive.
+    2. Un-scoped multi-advisory bundled fix emits MULTI_ADVISORY_BUNDLED_FIX and blocks AI FP.
+    3. Pure code-formatting commit (`make format` / `code formatting`) on >=5 files emits
+       LARGE_MIGRATION_OR_REFORMAT and blocks AI FP (openssl_encrypt CVE-2026-81718 pattern).
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+
+    # Human introduces /api/stripe/check route
+    _commit(
+        repo,
+        {
+            "src/app/api/stripe/check/route.ts": "export async function POST(req: Request) {\n  return ok(req);\n}\n",
+            "src/mod_a.py": "def f_a(x):\n    return 'a' + str(x)\n",
+            "src/mod_b.py": "def f_b(x):\n    return 'b' + str(x)\n",
+            "src/mod_c.py": "def f_c(x):\n    return 'c' + str(x)\n",
+            "src/mod_d.py": "def f_d(x):\n    return 'd' + str(x)\n",
+            "src/mod_e.py": "def f_e(x):\n    return 'e' + str(x)\n",
+        },
+        "feat: add stripe check route and core helpers",
+        "2025-06-29T10:00:00+0000",
+        author_name="Alice Maintainer",
+        author_email="alice@example.com",
+    )
+    # AI introduces a completely separate route /api/send/fetch-url with many lines
+    _commit(
+        repo,
+        {
+            "src/pages/api/send/fetch-url.ts": "\n".join(
+                [f"export const rule{i} = {i};" for i in range(25)]
+            ) + "\n",
+        },
+        "feat(send): add fetch-url endpoint\n\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>",
+        "2026-05-19T10:00:00+0000",
+        author_name="Bob Dev",
+        author_email="bob@example.com",
+    )
+    # Bundled security PR fixes BOTH /api/stripe/check (1 line) and /api/send/fetch-url (25 lines)
+    fix_bundled = _commit(
+        repo,
+        {
+            "src/app/api/stripe/check/route.ts": (
+                "export async function POST(req: Request) {\n  checkOwner(req);\n  return ok(req);\n}\n"
+            ),
+            "src/pages/api/send/fetch-url.ts": "export const unified = true;\n",
+        },
+        "fix(security): harden fetch-url and stripe check (GHSA-1111-2222-3333, GHSA-4444-5555-6666)",
+        "2026-06-18T10:00:00+0000",
+        author_name="Alice Maintainer",
+        author_email="alice@example.com",
+    )
+    # AI applies a 5-file pure formatting commit (`make format`)
+    _commit(
+        repo,
+        {
+            "src/mod_a.py": 'def f_a(x):\n    return "a" + str(x)\n',
+            "src/mod_b.py": 'def f_b(x):\n    return "b" + str(x)\n',
+            "src/mod_c.py": 'def f_c(x):\n    return "c" + str(x)\n',
+            "src/mod_d.py": 'def f_d(x):\n    return "d" + str(x)\n',
+            "src/mod_e.py": 'def f_e(x):\n    return "e" + str(x)\n',
+        },
+        "fix: Apply comprehensive code formatting via make format\n\nCo-Authored-By: Claude Opus 4.7 <noreply@anthropic.com>",
+        "2026-06-20T10:00:00+0000",
+        author_name="Bob Dev",
+        author_email="bob@example.com",
+    )
+    fix_after_fmt = _commit(
+        repo,
+        {"src/mod_a.py": 'def f_a(x):\n    if x < 0:\n        raise ValueError()\n    return "a" + str(int(x))\n'},
+        "fix: reject negative input in f_a",
+        "2026-06-25T10:00:00+0000",
+        author_name="Alice Maintainer",
+        author_email="alice@example.com",
+    )
+
+    run_dir = tmp_path / "run"
+
+    # Case 1: Advisory explicitly mentions /api/stripe/check -> route-scoped to stripe/check/route.ts -> NOT_AI!
+    c_scoped = _make_case(run_dir, "001", "alias-route-scoped-01", ["GHSA-4444-5555-6666"], [
+        ("GHSA-4444-5555-6666", "https://api.github.com/advisories/GHSA-4444-5555-6666", {
+            "ghsa_id": "GHSA-4444-5555-6666",
+            "type": "reviewed",
+            "summary": "Subscription hijack in /api/stripe/check binds session to caller",
+            "published_at": "2026-06-20T00:00:00Z",
+            "withdrawn_at": None,
+            "references": [f"https://github.com/acme/demo/commit/{fix_bundled}"],
+            "vulnerabilities": [],
+        }),
+    ])
+    res_scoped = rfa.analyze_new_case(c_scoped, repo_path=repo, write_output=False)
+    assert res_scoped["verdict"] == "NOT_AI"
+    assert res_scoped["dossier"]["git_forensics"]["blame_trace"]["advisory_path_scoped"] is True
+
+    # Case 2: Generic advisory without route/file hint on same multi-advisory PR -> MULTI_ADVISORY_BUNDLED_FIX blocks FP!
+    c_unscoped = _make_case(run_dir, "002", "alias-route-unscoped-02", ["GHSA-4444-5555-6666"], [
+        ("GHSA-4444-5555-6666", "https://api.github.com/advisories/GHSA-4444-5555-6666", {
+            "ghsa_id": "GHSA-4444-5555-6666",
+            "type": "reviewed",
+            "summary": "Server-side entitlement bug in checkout flow",
+            "published_at": "2026-06-20T00:00:00Z",
+            "withdrawn_at": None,
+            "references": [f"https://github.com/acme/demo/commit/{fix_bundled}"],
+            "vulnerabilities": [],
+        }),
+    ])
+    res_unscoped = rfa.analyze_new_case(c_unscoped, repo_path=repo, write_output=False)
+    assert res_unscoped["verdict"] == "EVIDENCE_GAP"
+    assert "MULTI_ADVISORY_BUNDLED_FIX" in res_unscoped["fp_trap_codes"]
+
+    # Case 3: Pure formatting commit (`make format`) on 5 files -> LARGE_MIGRATION_OR_REFORMAT blocks AI FP!
+    c_fmt = _make_case(run_dir, "003", "alias-pure-format-03", ["GHSA-7777-8888-9999"], [
+        ("GHSA-7777-8888-9999", "https://api.github.com/advisories/GHSA-7777-8888-9999", {
+            "ghsa_id": "GHSA-7777-8888-9999",
+            "type": "reviewed",
+            "summary": "Negative value bypass in f_a",
+            "published_at": "2026-06-26T00:00:00Z",
+            "withdrawn_at": None,
+            "references": [f"https://github.com/acme/demo/commit/{fix_after_fmt}"],
+            "vulnerabilities": [],
+        }),
+    ])
+    res_fmt = rfa.analyze_new_case(c_fmt, repo_path=repo, write_output=False)
+    assert res_fmt["verdict"] == "EVIDENCE_GAP"
+    assert "LARGE_MIGRATION_OR_REFORMAT" in res_fmt["fp_trap_codes"]
+
+
 
 
 

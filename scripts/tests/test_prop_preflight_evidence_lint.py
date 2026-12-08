@@ -2533,12 +2533,21 @@ def test_pb66_check_advisory_links_main_caches_only_2xx_3xx(case_outcomes) -> No
         ),
         max_size=5,
     ),
-    corrupt_text=st.sampled_from(("{", "[1,2", "not json", "", "null\x00bad")),
+    corrupt_text=st.sampled_from(("{", "[1,2", "not json", "", "null\x00bad", "[]", "null", '"str"', "123")),
     now_ts=st.floats(min_value=1_000_000.0, max_value=2_000_000_000.0, allow_nan=False, allow_infinity=False),
     ttl=st.integers(min_value=1, max_value=10_000_000),
     delta=st.floats(min_value=-10_000.0, max_value=20_000_000.0, allow_nan=False, allow_infinity=False),
     non_dict=st.one_of(st.none(), st.integers(), st.text(max_size=8), st.lists(st.integers(), max_size=3)),
-    bad_verified=st.one_of(st.none(), st.text(max_size=8), st.lists(st.integers(), max_size=2), st.dictionaries(st.text(max_size=4), st.integers(), max_size=2)),
+    bad_verified=st.one_of(
+        st.none(),
+        st.booleans(),
+        st.just(float("inf")),
+        st.just(float("-inf")),
+        st.just(float("nan")),
+        st.text(max_size=8),
+        st.lists(st.integers(), max_size=2),
+        st.dictionaries(st.text(max_size=4), st.integers(), max_size=2),
+    ),
 )
 def test_pb67_verify_cache_roundtrip_resilience_and_freshness(
     cache_dict: dict,
@@ -2549,14 +2558,14 @@ def test_pb67_verify_cache_roundtrip_resilience_and_freshness(
     non_dict,
     bad_verified,
 ) -> None:
-    """PB-67 (b92882773a6): verify_cache roundtrips JSON dicts, survives missing/corrupt files, and enforces TTL freshness."""
+    """PB-67 (b92882773a6): verify_cache roundtrips JSON dicts, survives missing/corrupt/non-dict files, and enforces TTL freshness."""
     with tempfile.TemporaryDirectory() as td:
         cpath = Path(td) / ".verify-cache.json"
         with patch.object(verify_cache, "CACHE_PATH", cpath):
             # Missing file returns {}
             assert verify_cache.load() == {}
 
-            # Corrupt file returns {}
+            # Corrupt or non-dict JSON file returns {}
             cpath.write_text(corrupt_text, encoding="utf-8")
             assert verify_cache.load() == {}
 
@@ -2566,8 +2575,7 @@ def test_pb67_verify_cache_roundtrip_resilience_and_freshness(
             assert json.loads(raw) == cache_dict
             assert verify_cache.load() == cache_dict
 
-    # fresh() semantics with mocked time.time()
-    # Note: non-bool non-numeric verified_at values are rejected; bool is a known subclass of int in Python.
+    # fresh() semantics with mocked time.time(), rejecting bools and non-finite floats.
     with patch.object(verify_cache.time, "time", return_value=now_ts):
         assert verify_cache.fresh(non_dict, ttl=ttl) is False
         assert verify_cache.fresh({}, ttl=ttl) is False

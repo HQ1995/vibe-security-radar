@@ -95,6 +95,8 @@ EARLIEST_DATES: dict[str, str] = {
     "replit_agent": "2024-09-01",
     "roo_code": "2025-01-01",
     "roomote": "2026-07-10",
+    "sweep": "2023-06-01",
+    "tink_bot": "2025-01-01",
     "trae": "2025-01-01",
     "v0": "2024-06-01",
     "warp": "2025-01-01",
@@ -195,12 +197,12 @@ HIGH_PRECISION_RULES: tuple[HighPrecisionRule, ...] = (
     HighPrecisionRule("claude_code", "author", _ic(r"(?:noreply|claude)@anthropic\.com|claude-bot@bun\.sh|209825114\+claude\[bot\]@users\.noreply\.github\.com|242468646\+Claude@users\.noreply\.github\.com"), "2025-01-01", "vendor_email"),
     HighPrecisionRule("claude_code", "committer", _ic(r"\b(?:claude|anthropic-code-agent)\[bot\]|(?:noreply|claude)@anthropic\.com|claude-bot@bun\.sh"), "2025-01-01", "vendor_email"),
     HighPrecisionRule("claude_code", "message", _ic(r"^Co-authored-by:[ \t]*Claude\b.*<(?:noreply|claude)@anthropic\.com>[ \t]*$"), "2025-01-01", "co_author"),
-    HighPrecisionRule("claude_code", "message", _ic(r"^Co-authored-by:[ \t]*Claude[ \t]+(?:Opus|Sonnet|Haiku|Code)\b"), "2025-01-01", "co_author"),
+    HighPrecisionRule("claude_code", "message", _ic(r"^Co-authored-by:[ \t]*Claude[ \t]+(?:Opus|Sonnet|Haiku|Code|Fable|Mythos)\b"), "2025-01-01", "co_author"),
     HighPrecisionRule("claude_code", "message", _ic(r"^Co-authored-by:[ \t]*Claude[ \t]*$"), "2025-01-01", "co_author"),
     HighPrecisionRule("claude_code", "message", _ic(r"^Co-authored-by:[ \t]*(?:anthropic-code-agent|claude)\[bot\]"), "2025-05-20", "co_author"),
     HighPrecisionRule("claude_code", "message", _ic(r"^(?:🤖\s*)?Generated with \[Claude Code\]\(https://claude\.(?:ai/code|com/claude-code)\)[ \t]*$"), "2025-01-01", "attribution_line"),
-    HighPrecisionRule("claude_code", "message", _ic(r"^Generated-by:[ \t]*Claude(?:\s+(?:Code|Opus|Sonnet|Haiku))?\b"), "2025-01-01", "attribution_line"),
-    HighPrecisionRule("claude_code", "message", _ic(r"^Assisted-by:[ \t]*Claude(?:\s+(?:Code|Opus|Sonnet|Haiku))?\b"), "2025-01-01", "attribution_line"),
+    HighPrecisionRule("claude_code", "message", _ic(r"^Generated-by:[ \t]*Claude(?:\s+(?:Code|Opus|Sonnet|Haiku|Fable|Mythos))?\b"), "2025-01-01", "attribution_line"),
+    HighPrecisionRule("claude_code", "message", _ic(r"^Assisted-by:[ \t]*Claude(?:\s+(?:Code|Opus|Sonnet|Haiku|Fable|Mythos))?\b"), "2025-01-01", "attribution_line"),
     HighPrecisionRule("claude_code", "message", _ic(r"^Changes auto-committed by Conductor[ \t]*$"), "2025-01-01", "attribution_line"),
     HighPrecisionRule("claude_code", "message", _ic(r"^(?:Ask|Have)\s+Claude\s+(?:to\s+)?(?:implement|write|create|build|generate|add|refactor)\b"), "2025-01-01", "attribution_line"),
     HighPrecisionRule("claude_flow", "message", _ic(r"^Co-authored-by:[ \t]*claude-flow\b"), "2025-01-01", "co_author"),
@@ -276,7 +278,21 @@ HIGH_PRECISION_RULES: tuple[HighPrecisionRule, ...] = (
     HighPrecisionRule("google_antigravity", "message", _ic(r"^Co-authored-by:[ \t]*(?:Google\s+)?Antigravity[^\r\n<]*<[^>]+@google\.com>[ \t]*$"), "2026-05-19", "co_author"),
     HighPrecisionRule("google_antigravity", "message", _ic(r"^Assisted-by:[ \t]*(?:Google\s+)?Antigravity\b"), "2026-05-19", "attribution_line"),
     HighPrecisionRule("jetbrains_junie", "author", _ic(r"junie.*@jetbrains\.com|\b(?:jetbrains-junie|junie-bot)\[bot\]"), "2025-04-01", "author_identity"),
+    HighPrecisionRule("jetbrains_junie", "message", _ic(r"^Co-authored-by:[ \t]*(?:JetBrains\s+)?Junie\b.*@jetbrains\.com"), "2025-04-01", "co_author"),
     HighPrecisionRule("kiro", "author", _ic(r"@kiro\.dev|\bkiro\[bot\]"), "2025-07-01", "author_identity"),
+    HighPrecisionRule("kiro", "message", _ic(r"^Co-authored-by:[ \t]*Kiro\b.*@kiro\.dev"), "2025-07-01", "co_author"),
+    HighPrecisionRule("factory_droid", "author", _ic(r"@factory\.ai|\bfactory-droid\[bot\]"), "2024-06-01", "author_identity"),
+    HighPrecisionRule("factory_droid", "message", _ic(r"^Co-authored-by:[ \t]*Factory\s+Droid\b"), "2024-06-01", "co_author"),
+    HighPrecisionRule("augment_code", "author", _ic(r"@augmentcode\.com|\baugment(?:-code)?\[bot\]"), "2025-04-01", "author_identity"),
+    HighPrecisionRule("augment_code", "message", _ic(r"^Co-authored-by:[ \t]*Augment(?:\s+Code)?\b.*@augmentcode\.com"), "2025-04-01", "co_author"),
+    HighPrecisionRule("cline", "author", _ic(r"@cline\.bot|\bcline\[bot\]"), "2024-06-01", "author_identity"),
+    HighPrecisionRule("cline", "message", _ic(r"^Co-authored-by:[ \t]*Cline\b.*@cline\.bot"), "2024-06-01", "co_author"),
+    HighPrecisionRule("sweep", "author", _ic(r"\bsweep-ai\[bot\]|sweep@sweep\.dev"), "2023-06-01", "author_identity"),
+    HighPrecisionRule("tink_bot", "author", _ic(r"tink-bot@kolaente\.de"), "2025-01-01", "vendor_email"),
+    HighPrecisionRule("tink_bot", "committer", _ic(r"tink-bot@kolaente\.de"), "2025-01-01", "vendor_email"),
+    HighPrecisionRule("tink_bot", "message", _ic(r"^(?:Co-authored-by|Commit):[ \t]*Tink[ \t]*<tink-bot@kolaente\.de>[ \t]*$"), "2025-01-01", "co_author"),
+    HighPrecisionRule("trae", "author", _ic(r"@trae\.ai|\btrae(?:-ai)?\[bot\]"), "2025-01-01", "author_identity"),
+    HighPrecisionRule("trae", "message", _ic(r"^Co-authored-by:[ \t]*Trae\b.*@trae\.ai"), "2025-01-01", "co_author"),
     HighPrecisionRule("unknown_ai", "author", _ic(r"\bcubic-dev-ai\[bot\]"), "2025-01-01", "bot_login"),
     # Generic AI / coding agent bot identities (explicitly excludes non-AI infrastructure bots in scan_commit)
     HighPrecisionRule("unknown_ai", "author", _ic(r"\b[a-z0-9][a-z0-9_-]*-(?:coding|triage|builder|swe|code)-agent(?:\[bot\])?\b"), None, "bot_login"),
@@ -809,11 +825,11 @@ _AI_EMAIL_DOMAINS: frozenset[str] = frozenset({
     "cline.bot", "codegeex.cn", "codegpt.co", "codeium.com", "coder.com",
     "coderabbit.ai", "continue.dev", "cosine.sh", "craft.do", "cursor.com",
     "devin.ai", "factory.ai", "fine.dev", "forgecode.dev", "github.com",
-    "google.com", "jetbrains.com", "kilo.ai", "kiro.dev", "leap.new",
+    "google.com", "jetbrains.com", "kilo.ai", "kiro.dev", "kolaente.de", "leap.new",
     "letta.com", "lovable.dev", "mentat.ai", "mistral.ai", "moonshot.ai",
     "openai.com", "opencode.ai", "plandex.ai", "qoder.com", "qodo.ai",
     "replit.com", "roocode.com", "roomote.dev", "same.dev", "sourcegraph.com",
-    "sst.dev", "stackblitz.com", "tabnine.com", "traycer.ai", "tryaether.ai",
+    "sst.dev", "stackblitz.com", "sweep.dev", "tabnine.com", "trae.ai", "traycer.ai", "tryaether.ai",
     "users.noreply.github.com", "vercel.com", "warp.dev", "x.ai", "zencoder.ai",
     "alibaba.com",
 })
@@ -843,7 +859,7 @@ def _fast_identity_maybe_ai(raw: str) -> bool:
             or "goose" in s or "qodo" in s or "sweepai" in s or "warp" in s
             or "qoder" in s or "amazon" in s or "replit" in s or "openhands" in s
             or "opendevin" in s or "aether" in s or "anthropic" in s or "openai" in s
-            or "cubic-dev-ai" in s
+            or "cubic-dev-ai" in s or "tink-bot" in s or "sweep-ai" in s
         )
         if not res and "@" in s:
             # Extract email domain from `Name <user@domain>` or `user@domain`
@@ -852,7 +868,7 @@ def _fast_identity_maybe_ai(raw: str) -> bool:
             domain = s[at + 1:end if end != -1 else len(s)].strip()
             if domain in _AI_EMAIL_DOMAINS:
                 # For broad corporate/forge domains, require a tool-specific local part.
-                if domain in ("users.noreply.github.com", "github.com", "google.com", "amazon.com", "alibaba.com", "stackblitz.com", "vercel.com", "coder.com", "bun.sh", "craft.do", "x.ai"):
+                if domain in ("users.noreply.github.com", "github.com", "google.com", "amazon.com", "alibaba.com", "stackblitz.com", "vercel.com", "coder.com", "bun.sh", "craft.do", "x.ai", "kolaente.de"):
                     res = (
                         "copilot" in s or "codex" in s or "claude" in s or "cursor" in s
                         or "gemini" in s or "jules" in s or "labs-code-app" in s
@@ -860,6 +876,7 @@ def _fast_identity_maybe_ai(raw: str) -> bool:
                         or "qoder" in s or "oz-by-warp" in s or "bolt@" in s
                         or "v0@" in s or "mux@" in s or "amazonq" in s or "openwork" in s
                         or "agents-noreply@" in s or "antigravity" in s or "grok" in s
+                        or "tink-bot@" in s
                     )
                 else:
                     res = True
@@ -899,6 +916,7 @@ def _fast_message_maybe_ai(msg: str) -> bool:
         or "have claude" in s
         or "/prepare-pr" in s
         or "prepared head sha:" in s
+        or "tink-bot@" in s
     )
 
 # Pre-compiled date cache for earliest-date checks (avoids repeated date.fromisoformat parsing).
@@ -1336,7 +1354,7 @@ _RG_PREFILTER_STEMS: tuple[str, ...] = (
     "forgecode", "gitlab-duo", "goose", "grok", "leap.new", "letta.com",
     "mux@coder", "qodo.ai", "same.dev", "traycer", "zencoder", "amazonq",
     "amazon-q", "v0@vercel", "/prepare-pr", "prepared head sha:", "[ai]", "ai assistance", "cubic-dev-ai",
-    "abacus", "abacus.ai", "ask ", "have ",
+    "abacus", "abacus.ai", "mistral.ai", "vibe@", "tink-bot", "kolaente", "sweep.dev", "sweep-ai", "trae.ai", "ask ", "have ",
 )
 _RG_PATTERN_FILE: str | None = None
 
@@ -1443,7 +1461,8 @@ _FIRST_PARTY_EXTRA_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_copilot", _ic(r"\|\s*(?:developer|author|contributor|agent)\s*\|\s*[^|\n]*\bcopilot\b[^|\n]*\|")),
     ("openai_codex", _ic(r"\|\s*(?:developer|author|contributor|agent)\s*\|\s*[^|\n]*\bcodex\b[^|\n]*\|")),
     ("cursor", _ic(r"\|\s*(?:developer|author|contributor|agent)\s*\|\s*[^|\n]*\bcursor\b[^|\n]*\|")),
-    ("claude_code", _ic(r"\bco-authored-by[: \t]+claude(?:\s+(?:opus|sonnet|haiku|code))?\b")),
+    ("claude_code", _ic(r"\bco-authored-by[: \t]+claude(?:\s+(?:opus|sonnet|haiku|code|fable|mythos))?\b")),
+    ("tink_bot", _ic(r"\bTink\s*<tink-bot@kolaente\.de>")),
     ("cursor", _ic(r"\bmade-with:[ \t]*cursor\b")),
     ("explicit_disclosure", _ic(r"\b(?:vibed|vibe[- ]coded)\s+(?:with|by)\s+(?:claude|cursor|codex|copilot|gemini|ai|llm)\b")),
     ("explicit_disclosure", _ic(r"\bAI\s+assistance\s+was\s+used\b")),

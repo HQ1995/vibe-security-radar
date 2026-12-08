@@ -928,20 +928,18 @@ def test_gg33_prefilters_have_zero_false_negatives_across_high_precision_rules(s
     assert any(h["tool"] == tool and h["precision"] == "high" and h["attributable"] is True for h in hits), hits
 
 
-# Note: mistral_vibe author-only `vibe@mistral.ai` is omitted from RG samples below because
-# `_RG_PREFILTER_STEMS` currently lacks a "mistral" / "vibe@" stem (reported as a latent bug).
-_RG_SAFE_SAMPLES = tuple(s for s in _HIGH_PRECISION_SAMPLES if not (s[0] == "mistral_vibe" and s[1] == "author"))
-
-
-@settings(deadline=None, max_examples=10)
+@settings(deadline=None, max_examples=12)
 @given(
-    picked=st.lists(st.sampled_from(_RG_SAFE_SAMPLES), min_size=2, max_size=8),
+    picked=st.lists(st.sampled_from(_HIGH_PRECISION_SAMPLES), min_size=2, max_size=8),
     include_aether=st.booleans(),
+    include_mistral_author=st.booleans(),
     workers=st.sampled_from([1, 2, 4]),
     above_fork_threshold=st.booleans(),
 )
-def test_gg33_parallel_and_ripgrep_scanners_match_sequential(picked, include_aether, workers, above_fork_threshold):
-    """GG-33 (uncommitted ai_markers.py): scan_commits_parallel and scan_git_log_raw (with/without rg) match sequential scan_commit."""
+def test_gg33_parallel_and_ripgrep_scanners_match_sequential(
+    picked, include_aether, include_mistral_author, workers, above_fork_threshold
+):
+    """GG-33 (uncommitted ai_markers.py): scan_commits_parallel and scan_git_log_raw (with/without rg) match sequential scan_commit across all rules."""
     base_commits: list[tuple[str, str, str, str]] = []
     for _tool, where, text in picked:
         if where == "author":
@@ -950,6 +948,8 @@ def test_gg33_parallel_and_ripgrep_scanners_match_sequential(picked, include_aet
             base_commits.append(("Alice <alice@example.org>", text, "fix: routine change", "2026-08-01"))
         else:
             base_commits.append(("Alice <alice@example.org>", "Alice <alice@example.org>", f"feat: patch\n\n{text}", "2026-08-01"))
+    if include_mistral_author:
+        base_commits.append(("Mistral <vibe@mistral.ai>", "GitHub <noreply@github.com>", "fix: routine change", "2026-08-01"))
     if include_aether:
         base_commits.append(("Alice <alice@example.org>", "Alice <alice@example.org>", "Merged via squash.\n\nPrepared head SHA: deadbeef0123456789", "2026-08-01"))
     base_commits.append(("Bob <bob@example.org>", "Bob <bob@example.org>", "fix(sql): cursor pagination without markers", "2026-08-01"))

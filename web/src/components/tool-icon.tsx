@@ -13,7 +13,9 @@ const ICON_ASPECT_RATIOS: Readonly<Record<string, number>> = {
 };
 
 export function getIconDimensions(iconKey: string, width: number) {
-  const ratio = ICON_ASPECT_RATIOS[iconKey] ?? 1;
+  const ratio = Object.hasOwn(ICON_ASPECT_RATIOS, iconKey)
+    ? ICON_ASPECT_RATIOS[iconKey]
+    : 1;
   return { width, height: Math.round(width / ratio) };
 }
 

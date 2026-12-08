@@ -1285,6 +1285,11 @@ _LARGE_MIGRATION_SUBJECT_RE = re.compile(
     r"|\bmonorepo\s+(?:import|fold|merge|migration)\b"
     r"|\bimport(?:ed)?\s+from\s+external\s+repo\b)"
 )
+_PURE_FORMAT_SUBJECT_RE = re.compile(
+    r"(?i)(?:\bcode\s+formatting\b|\bmake\s+format\b|\bauto[- ]?format\w*\b|\breformat\w*\b"
+    r"|\bformat\s+(?:all|codebase|repo|files)\b|\bapply\s+.*\bformatting\b"
+    r"|\b(?:black|isort|prettier|gofmt|rustfmt|clang-format|eslint|ruff)\s+(?:format\w*|style)\b)"
+)
 
 _AI_POLICY_MENTION_RE = re.compile(
     r"(?i)(?:ai[- ]generated|ai[- ]assisted|llm|claude|copilot|cursor|codex|generative\s+ai|coding\s+agent)"
@@ -1870,8 +1875,10 @@ def verify_bic_forensics(repo, intro_ref: str, *, fix_ref: str | None = None,
     if (
         not is_merge
         and not pre_ai_era
-        and len(changed_paths) >= 50
-        and _LARGE_MIGRATION_SUBJECT_RE.search(intro.get("subject") or "")
+        and (
+            (len(changed_paths) >= 50 and _LARGE_MIGRATION_SUBJECT_RE.search(intro.get("subject") or ""))
+            or (len(changed_paths) >= 5 and _PURE_FORMAT_SUBJECT_RE.search(intro.get("subject") or ""))
+        )
     ):
         fp_traps.append({
             "code": "LARGE_MIGRATION_OR_REFORMAT",

@@ -803,16 +803,18 @@ def test_wf04_reply_object_stop_precedence_cardinality_and_error_propagation(
     ]),
 )
 def test_wf05_source_receipt_confinement_index_and_digest(role, filename, payload, scenario):
-    """WF-05 (461f1d3cc77): source_receipt confines paths to (inputs, <role>/evidence, <role>/checks),
+    """WF-05 (461f1d3cc77): source_receipt confines paths to (inputs, <role>/evidence, <role>/checks) even under symlinked ancestors,
     excludes index files (README.md, SOURCES.json), and enforces regular non-empty matching-SHA files."""
     with tempfile.TemporaryDirectory() as tmp:
-        # Resolve tmpdir because radar_focus.source_receipt resolves `path` without resolving `case`.
-        root = Path(tmp).resolve()
-        case_dir = root / "case001"
+        real_root = Path(tmp).resolve()
+        real_case = real_root / "real" / "case001"
+        sym_parent = real_root / "link-parent"
+        sym_parent.symlink_to(real_root / "real")
+        case_dir = sym_parent / "case001"
         other_role = "auditor2" if role != "auditor2" else "auditor1"
         for sub in ("inputs", f"{role}/evidence", f"{role}/checks", f"{other_role}/evidence"):
-            (case_dir / sub).mkdir(parents=True, exist_ok=True)
-        outside_file = root / "outside.txt"
+            (real_case / sub).mkdir(parents=True, exist_ok=True)
+        outside_file = real_root / "outside.txt"
         outside_file.write_bytes(payload)
 
         sha = _sha256_bytes(payload)

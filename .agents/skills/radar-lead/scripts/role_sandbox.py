@@ -44,11 +44,16 @@ def gateway_config(runtime):
     source = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
     provider = tomllib.loads(source.read_text())["model_providers"]["magpie"]
 
+    def toml_str(text: str) -> str:
+        return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
     def value(item):
         if isinstance(item, dict):
-            return "{" + ", ".join(f"{json.dumps(k)} = {value(v)}" for k, v in item.items()) + "}"
+            return "{" + ", ".join(f"{toml_str(k)} = {value(v)}" for k, v in item.items()) + "}"
         if isinstance(item, list):
             return "[" + ", ".join(value(v) for v in item) + "]"
+        if isinstance(item, str):
+            return toml_str(item)
         return json.dumps(item, ensure_ascii=False)
 
     (home / "config.toml").write_text("model_providers.magpie = " + value(provider) + "\n")
