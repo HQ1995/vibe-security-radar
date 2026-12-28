@@ -73,6 +73,7 @@ export interface ResearchUnpatched {
 export interface ResearchCase {
   readonly case_id: string;
   readonly aliases: readonly string[];
+  readonly headline?: string;
   readonly repository: string | null;
   readonly repository_metadata: {
     readonly full_name: string;

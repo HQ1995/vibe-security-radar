@@ -385,14 +385,23 @@ function AdvisoryDisclosure({
 
 function MechanismDisclosure({
   item,
+  summaryText,
   className,
 }: {
   readonly item: ResearchCase;
+  readonly summaryText?: string;
   readonly className?: string;
 }) {
   const text = publicMechanism(item);
   const blurb = advisoryBlurb(item);
-  if (!text || (blurb && stripMarkdown(text).trim() === blurb.trim())) return null;
+  const cleanText = text ? stripMarkdown(text).trim() : "";
+  if (
+    !cleanText ||
+    (blurb && cleanText === blurb.trim()) ||
+    (summaryText && cleanText === summaryText.trim())
+  ) {
+    return null;
+  }
   return (
     <details className={`group/mech ${className ?? ""}`}>
       <summary className="-mx-1 inline-flex cursor-pointer select-none items-center gap-1 rounded px-1 text-sm font-medium text-primary transition-colors hover:bg-primary/5 [&::-webkit-details-marker]:hidden">
@@ -888,6 +897,39 @@ function DiffHunk({
   );
 }
 
+function normalizeEvidenceSteps(
+  rawSteps: readonly { readonly title: string; readonly detail: string }[],
+): { readonly title: string; readonly detail: string }[] {
+  const cleaned = rawSteps.map((step) => ({
+    title: stripMarkdown(step.title).trim(),
+    detail: stripMarkdown(step.detail).trim(),
+  }));
+  if (cleaned.length < 3) return cleaned;
+  const prev = cleaned[cleaned.length - 2]!;
+  const last = cleaned[cleaned.length - 1]!;
+  const isFixTitle = (title: string) =>
+    /^(?:security\s+fix|ai\s+fix|fix\b|the\s+fix\b|enforced\s+security\s+boundary)/i.test(
+      title,
+    );
+  if ((isFixTitle(prev.title) && isFixTitle(last.title)) || prev.detail === last.detail) {
+    const generic = new Set([
+      "AI-assisted change",
+      "AI change",
+      "AI fix",
+      "Fix",
+      "Security fix",
+      "Enforced security boundary",
+      "Root cause",
+    ]);
+    const mergedTitle = !generic.has(prev.title) ? prev.title : last.title;
+    return [
+      ...cleaned.slice(0, -2),
+      { title: mergedTitle, detail: last.detail || prev.detail },
+    ];
+  }
+  return cleaned;
+}
+
 export function CanonicalCaseEvidence({
   item,
   displayId,
@@ -907,7 +949,7 @@ export function CanonicalCaseEvidence({
   const incomplete =
     item.contribution_class === "AI_INCOMPLETE_REMEDIATION" &&
     Boolean(item.ir_chain);
-  const steps = evidence?.steps ?? [];
+  const steps = normalizeEvidenceSteps(evidence?.steps ?? []);
   const rightStep =
     [...steps].reverse().find((step) => /\bfix\b/i.test(step.title)) ??
     (steps.length >= 3 ? steps[2] : steps[1]);
@@ -917,6 +959,15 @@ export function CanonicalCaseEvidence({
       : steps.find((step) => !/\bfix\b/i.test(step.title));
   const introStep = steps.length >= 3 ? steps[0] : null;
   const summary = findingSummary(item);
+  const cleanSummary = summary ? stripMarkdown(summary).trim() : "";
+  const cleanHeadline = stripMarkdown(item.headline).trim();
+  const pageHeading =
+    cleanHeadline || cleanSummary || contributionHeadline(item.contribution_class);
+  const showLeadSummary = Boolean(
+    cleanHeadline &&
+      cleanSummary &&
+      cleanSummary.toLowerCase() !== cleanHeadline.toLowerCase(),
+  );
   const blurb = advisoryBlurb(item);
   const hunkAnnotation = (hunk: ResearchCodeHunk) =>
     hunk.annotation ? stripMarkdown(hunk.annotation).trim() || null : null;
@@ -1002,9 +1053,14 @@ export function CanonicalCaseEvidence({
       <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-8">
           <div>
-            <h1 className="text-2xl font-semibold leading-snug tracking-[-0.025em] sm:text-[1.75rem]">
-              {summary ?? contributionHeadline(item.contribution_class)}
+            <h1 className="max-w-4xl text-balance text-2xl font-semibold leading-snug tracking-[-0.025em] sm:text-[1.75rem]">
+              {pageHeading}
             </h1>
+            {showLeadSummary ? (
+              <p className="mt-3 max-w-3xl text-base leading-7 text-muted-foreground">
+                {cleanSummary}
+              </p>
+            ) : null}
             <p className="meta-list mt-3 text-sm text-muted-foreground">
               <span>
                 How AI contributed:{" "}
@@ -1019,10 +1075,14 @@ export function CanonicalCaseEvidence({
                 Provisional finding. Full causal and release verification remains incomplete.
               </p>
             ) : null}
-            {blurb && blurb !== summary ? (
+            {blurb && blurb !== cleanSummary && blurb !== summary ? (
               <AdvisoryDisclosure text={blurb} className="mt-3" />
             ) : null}
-            <MechanismDisclosure item={item} className="mt-5" />
+            <MechanismDisclosure
+              item={item}
+              summaryText={cleanSummary}
+              className="mt-5"
+            />
             {jumpLinks.length > 1 ? (
               <nav
                 aria-label="On this page"

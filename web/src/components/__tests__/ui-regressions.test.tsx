@@ -892,4 +892,32 @@ describe("filter and formatting invariants", () => {
     );
     expect(matched).toHaveLength(1);
   });
+
+  it("renders concise readable headlines, distinct root-cause vs fix cards, and clean related findings", async () => {
+    for (const item of getResearchCases()) {
+      const headline = getCaseHeadline(item);
+      expect(headline.length, item.case_id).toBeGreaterThanOrEqual(30);
+      expect(headline.length, item.case_id).toBeLessThanOrEqual(115);
+      expect(headline, item.case_id).not.toContain("`");
+      expect(headline, item.case_id).not.toMatch(/^In\s+[A-Za-z0-9_./-]+\.[a-z]{1,4}\b/);
+    }
+
+    const page = await CveDetailPage({
+      params: Promise.resolve({ id: "CVE-2026-157626" }),
+    });
+    const html = renderToStaticMarkup(page);
+    expect(html).toContain(
+      "Marvell GPIO resume restores interrupt masks outside spinlock</h1>",
+    );
+    expect(html).toContain(
+      "Interrupt mask registers restored outside spinlock</h2>",
+    );
+    expect(html).not.toContain("Enforced security boundary");
+    expect(html).not.toContain("line-clamp-2 font-semibold leading-6 [overflow-wrap:anywhere]");
+    expect(html).toContain("More findings in torvalds/linux");
+    expect(html).toContain(
+      "XFRM transmit pulls IP headers before checking ethertype on raw AF_XDP frames",
+    );
+    expect(html).not.toContain("In `drivers/");
+  });
 });

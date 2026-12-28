@@ -34,7 +34,7 @@ export function ResearchCaseTable({
           <li key={item.case_id} data-finding={item.case_id} className="py-3.5">
             <Link
               href={`/cves/${id}`}
-              className="line-clamp-2 font-semibold leading-6 [overflow-wrap:anywhere] hover:text-primary hover:underline"
+              className="line-clamp-2 break-words font-semibold leading-6 hover:text-primary hover:underline"
             >
               {getCaseHeadline(item)}
             </Link>
@@ -42,7 +42,7 @@ export function ResearchCaseTable({
               <span className="inline-flex items-center gap-2">
                 <SeverityLabel severity={item.severity} />
                 <span
-                  className="break-all font-mono font-medium text-foreground"
+                  className="whitespace-nowrap font-mono font-medium text-foreground"
                   title={formatCaseLabel(item, id)}
                 >
                   {id}
@@ -53,7 +53,7 @@ export function ResearchCaseTable({
                   ? formatDay(item.published_at)
                   : "Date unavailable"}
               </span>
-              <span className="break-all">
+              <span className="break-words">
                 {item.repository ?? "Not recorded"}
               </span>
               <span className="hidden items-center sm:inline-flex [&>span]:text-xs">

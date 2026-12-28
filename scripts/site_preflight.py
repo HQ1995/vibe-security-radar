@@ -47,6 +47,7 @@ PUBLIC_CASE_KEYS = frozenset(
     {
         "case_id",
         "aliases",
+        "headline",
         "repository",
         "repository_metadata",
         "contribution_class",
@@ -1106,6 +1107,17 @@ def evaluate(
                 f"{case_id}: published case has FAIL gates: {', '.join(failed_gates)}"
             )
         evidence = case.get("code_evidence") or {}
+        if "headline" in case and case.get("headline") is not None:
+            hl = str(case.get("headline") or "").strip()
+            if (
+                not hl
+                or len(hl) > 120
+                or "`" in hl
+                or not reader_prose(hl)
+                or AUDIT_IDENTIFIER_RE.search(hl)
+                or "PR #" in hl
+            ):
+                errors.append(f"{case_id}: invalid or unreadable public headline")
         summary = str(evidence.get("summary") or "").strip()
         if (
             not reader_prose(summary)
@@ -1121,6 +1133,7 @@ def evaluate(
                     f"{case_id}: {prose_field} is not complete reader prose"
                 )
         for copy_label, copy_text in (
+            ("headline", case.get("headline")),
             ("description", case.get("description")),
             ("mechanism", case.get("mechanism")),
             ("code_evidence.summary", summary),

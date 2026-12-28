@@ -238,6 +238,10 @@ def test_generated_site_data_passes_public_contract() -> None:
     cases = {case["case_id"]: case for case in payload["cases"]}
     assert "GHSA-723W-CRW6-P9HX" in cases["GHSA-8H88-GXP3-J7PG"]["aliases"]
     assert "GHSA-WV46-XPJ8-PW53" in cases["GHSA-WVPP-8HX9-P66J"]["aliases"]
+    for cid, case in cases.items():
+        hl = str(case.get("headline") or "").strip()
+        assert 30 <= len(hl) <= 115, f"{cid}: missing or oversized headline: {hl!r}"
+        assert "`" not in hl, f"{cid}: backtick in headline: {hl!r}"
 
 
 def test_public_projection_and_leak_rejection() -> None:

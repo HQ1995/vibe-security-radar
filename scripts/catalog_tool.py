@@ -260,6 +260,7 @@ def format_case_dossier(payload: dict[str, Any], case: dict[str, Any]) -> dict[s
         "candidate_url": evidence.get("candidate_url"),
         "fix_url": evidence.get("fix_url"),
         "advisory_url": case.get("advisory_url"),
+        "headline": case_headline(case),
         "summary": evidence.get("summary"),
         "mechanism": case.get("mechanism"),
     }
@@ -328,9 +329,13 @@ def compute_catalog_diff(old_payload: dict[str, Any], new_payload: dict[str, Any
         oc = old_by_cid[old_cid]
         nc = new_by_cid[new_cid]
         changes: dict[str, Any] = {}
-        for field in ("contribution_class", "publication_status", "cause_category", "repository"):
+        for field in ("contribution_class", "publication_status", "cause_category", "repository", "headline"):
             if oc.get(field) != nc.get(field):
                 changes[field] = {"old": oc.get(field), "new": nc.get(field)}
+        old_sum = (oc.get("code_evidence") or {}).get("summary")
+        new_sum = (nc.get("code_evidence") or {}).get("summary")
+        if old_sum != new_sum:
+            changes["summary"] = {"old": old_sum, "new": new_sum}
         for set_field in ("candidate_set", "minimum_fix_set"):
             old_set = sorted(str(x).lower() for x in (oc.get(set_field) or []))
             new_set = sorted(str(x).lower() for x in (nc.get(set_field) or []))
@@ -424,6 +429,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     print(f"  Security fix URL:  {dossier['fix_url']}")
     print(f"  Public page:       {dossier['url']}")
     print(f"  Correction link:   {dossier['correction_issue_url']}")
+    print(f"  Headline:          {dossier['headline']}")
     print(f"  Summary:           {dossier['summary']}")
     return 0
 
