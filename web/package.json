@@ -7,9 +7,9 @@
     "prebuild": "python3 ../scripts/site_preflight.py && node -e \"require('node:fs').rmSync('.next', { recursive: true, force: true })\"",
     "verify:live": "python3 ../scripts/site_preflight.py --verify-fix-objects-live && python3 ../scripts/check_advisory_links.py",
     "build": "next build",
-    "postbuild": "PYTHONPATH=../scripts python3 ../scripts/tests/test_site_publication_contract.py && npm test",
+    "postbuild": "PYTHONPATH=../scripts python3 ../scripts/tests/test_public_site_contract.py && npm test",
     "start": "npx --yes serve out -l 3000",
-    "research:data:sync": "python3 ../scripts/ledger_store.py export && python3 ../scripts/audit_envelope.py && python3 ../scripts/publish_tp_ledger.py --prefer-export",
+    "catalog:summary": "python3 ../scripts/catalog_tool.py summary",
     "research:data:check": "vitest run src/lib/__tests__/research-data.test.ts",
     "lint": "eslint",
     "test": "vitest run"

@@ -1,168 +1,18 @@
-# Python bytecode
+# Dependencies and build outputs
+node_modules/
+web/node_modules/
+web/.next/
+web/out/
+web/.wrangler/
+web/tsconfig.tsbuildinfo
+
+# Python caches
 __pycache__/
 *.py[cod]
-*$py.class
-
-# Virtual environments
-.venv/
-venv/
-ENV/
-env/
-
-# uv
-.uv/
-
-# Packaging / build artifacts
-build/
-dist/
-*.egg-info/
-.eggs/
-pip-wheel-metadata/
-
-# Test / coverage
 .pytest_cache/
-.hypothesis/
-.coverage
-.coverage.*
-htmlcov/
-.tox/
-.nox/
-
-# Type checking / linters
-.mypy_cache/
-.pyre/
-.pytype/
-.ruff_cache/
-
-# Jupyter
-.ipynb_checkpoints/
-
-# IDE / editor
-.vscode/
-.idea/
-*.iml
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-*.lock
-
-# Local scratch and ledger backups
-.tmp_*
-.tmp-*
-*.bak
-*.bak-*
-artifacts/*.bak*
-artifacts/.funnel-export-marker.json
-artifacts/ledger.jsonl.bak*
-/HEAD
-tmp-test.txt
-tmp_item.json
-/package-lock.json
-
-# Build-time reachability verification cache
 scripts/.verify-cache.json
 
-# One-off scripts dumped at the repo root; real tools live in scripts/ and .agents/skills/
-/*.py
-scripts/update_ledger_round*.py
-scripts/fill_gap_research_shard.py
-scripts/select_research_batch.py
-
-# Accidental git metadata copied into the working tree
-/hooks/
-/objects/
-/refs/
-/branches/
-/info/
-/description
-/config
-
-# Secrets / env
+# Environment and OS files
 .env
 .env.*
-!.env.example
-*.pem
-*.key
-
-# Local configs
-*.local
-
-# AI tool configs
-.agents/*
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/radar-lead/
-!.agents/skills/radar-audit/
-!.agents/skills/radar-adjudicate/
-!.agents/skills/radar-incremental/
-.claude/scheduled_tasks.lock
-.claude/settings.json
-.claude/settings.local.json
-.claude/worktrees/
-.codex/
-
-# Project-owned runtime state (campaigns, evidence, logs, and locks)
-.ai-slop/
-
-# The case occupancy log stays local
-artifacts/claims/
-
-# Interrupted Web data publication staging/rollback directories
-web/.data.staging-*
-web/.data.backup-*
-.cursor/
-.windsurf/
-.next/
-
-# Research batches and evidence stay local; the single source of truth is the
-# Neon ledger (its generated export lives in artifacts/).
-research/*
-docs/research/
-.neon
-
-# Local agent harness state and transient server logs (not for publication)
-.claude/
-.grok/
-.commandcode/
-.ocx-probe.json
-publish.err
-skills-lock.json
-
-# Stray empty root node_modules (web/ owns the real one)
-/node_modules/
-
-# Local probe intermediates (embedded clones, not publication data)
-artifacts/archive/round-intermediates/state-tmp-rexml-20260827/
-# Historical artifacts (one-off reports, review packets, round intermediates)
-# are not publication data; single source is the Neon ledger + jsonl backup.
-# Keep only the ledger skeleton tracked: ledger.jsonl and README.md (and the local
-# export marker, already ignored above). History backups stay local.
-artifacts/ledger-history/
-artifacts/archive/
-artifacts/reviews/
-artifacts/ledger-summary.md
-artifacts/moved-repo-recall-20260826.md
-artifacts/moved-repo-recall-recoveries-20260829.md
-artifacts/moved-repo-recall-recoveries-20260829.json
-artifacts/round7-verdict-report-20260826.md
-artifacts/round8-disagreement-review-response-20260827.md
-artifacts/round8-verdict-report-20260826.md
-artifacts/upstream-dedup-20260826.md
-artifacts/advisory-old-vs-new-20260826.md
-artifacts/manifests.jsonl
-artifacts/*-report-*.json
-artifacts/leftover-*.json
-artifacts/rescan-*.json
-artifacts/no-repo-*.json
-artifacts/advisory-*.md
-artifacts/advisory-*.json
-
-# Local backup snapshots of generated research-data.json
-web/src/generated/research-data.prev.json
-
-# One-off Round12 merge validation using deleted research/round12 dump paths
-scripts/_check_r12_merge.py
+.DS_Store

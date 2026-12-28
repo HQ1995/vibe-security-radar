@@ -263,11 +263,11 @@ describe("canonical case evidence", () => {
   });
 
   it("keeps internal publication status off reader-facing case pages", async () => {
-    const cases = [
-      "GHSA-FWG7-53P4-G33C",
-      "GHSA-WFX9-6H8H-F3GM",
-      "GHSA-Q8HH-M6V5-4F3X",
-    ];
+    const allCases = getResearchCases();
+    const cases = (["confirmed", "qualified", "provisional"] as const)
+      .map((st) => allCases.find((c) => c.publication_status === st)?.case_id)
+      .filter((id): id is string => Boolean(id));
+    expect(cases.length).toBe(3);
 
     for (const id of cases) {
       const page = await CveDetailPage({ params: Promise.resolve({ id }) });
@@ -412,7 +412,7 @@ describe("canonical case evidence", () => {
       ).length,
     ).toBe(0);
     expect(formatContributionClass("AI_NEW_SURFACE_CONTRIBUTOR")).toBe(
-      "New attack surface",
+      "Human flaw exposed by AI",
     );
     expect(formatContributionClass("AI_ROOT_NEW_COMPONENT")).toBe(
       "New vulnerable component",
@@ -447,7 +447,7 @@ describe("canonical case evidence", () => {
   });
 
   it("shows the real AI contribution summary, not the generic headline", () => {
-    const dump = getResearchCaseById("GHSA-8JQH-598V-RFXC");
+    const dump = getResearchCaseById("GHSA-8G7G-HMWM-6RV2");
     expect(dump).not.toBeNull();
     const html = renderToStaticMarkup(<CanonicalCaseEvidence item={dump!} />);
     expect(html).toContain("How AI contributed");
@@ -543,7 +543,7 @@ describe("canonical case evidence", () => {
   });
 
   it("renders the mechanism note as plain text, not raw markdown", () => {
-    const item = structuredClone(getResearchCaseById("GHSA-43R4-3HF9-M84Q")!);
+    const item = structuredClone(getResearchCaseById("CVE-2025-4143")!);
     Object.assign(item, {
       mechanism:
         "## Root cause\n\nThe `search` parameter reached **Pgsql** with no ESCAPE clause.",
@@ -618,14 +618,14 @@ describe("canonical case evidence", () => {
 
   it("expands anchored key lines and folds the surrounding diff context", () => {
     const item = structuredClone(
-      getResearchCaseById("GHSA-43R4-3HF9-M84Q")!,
+      getResearchCaseById("GHSA-6G6R-Q6GW-W8FG")!,
     );
     Object.assign(item.code_evidence!.display_hunks![0], {
       annotation:
-        "The newly added PluginImportGuard and both causal mechanisms are visible in this hunk.",
+        "The newly added cors_origins filter and both causal mechanisms are visible in this hunk.",
     });
     Object.assign(item.code_evidence!, {
-      required_anchors: { candidate: ["PluginImportGuard"] },
+      required_anchors: { candidate: ["cors_origins"] },
     });
     expect(item?.code_evidence?.display_hunks?.length).toBeGreaterThan(0);
 
@@ -637,7 +637,7 @@ describe("canonical case evidence", () => {
       item!.code_evidence!.display_hunks!.length,
     );
     expect(html).toContain(
-      "newly added PluginImportGuard and both causal mechanisms",
+      "newly added cors_origins filter and both causal mechanisms",
     );
     expect(html).toContain('aria-label="Key code note"');
     expect(html).toMatch(/Show \d+ hidden lines/);

@@ -83,13 +83,13 @@ function contributionHeadline(value: string): string {
       AI_DIRECT_ROOT:
         "AI introduced the vulnerable behavior.",
       AI_CAUSAL_CONTRIBUTOR:
-        "AI made the vulnerable path reachable.",
+        "The flaw was human-written; an AI-assisted change weakened a protection against it.",
       AI_INCOMPLETE_REMEDIATION:
         "AI tried to fix the flaw, but the patch was incomplete.",
       AI_NEW_SURFACE_CONTRIBUTOR:
-        "AI added the surface that made the flaw reachable.",
+        "The flaw was human-written; an AI-assisted change made it exploitable.",
       AI_CODE_FLAWED:
-        "AI-written code contained the vulnerability.",
+        "The flaw was human-written; an AI-assisted change contributed to it.",
     }[value] ?? "AI contributed to this vulnerability."
   );
 }
@@ -152,7 +152,8 @@ function rootCauseTitle(item: ResearchCase): string {
   return (
     {
       AI_DIRECT_ROOT: `${category} introduced`,
-      AI_CAUSAL_CONTRIBUTOR: `${category} path exposed`,
+      AI_CAUSAL_CONTRIBUTOR: `${category} protection weakened`,
+      AI_NEW_SURFACE_CONTRIBUTOR: `${category} path exposed`,
       AI_INCOMPLETE_REMEDIATION: `${category} bypass remained`,
     }[item.contribution_class] ?? category
   );

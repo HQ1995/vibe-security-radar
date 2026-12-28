@@ -89,11 +89,11 @@ export function formatContributionClass(value: string): string {
   return (
     {
       AI_DIRECT_ROOT: "Direct introduction",
-      AI_CAUSAL_CONTRIBUTOR: "Causal contribution",
+      AI_CAUSAL_CONTRIBUTOR: "Weakened protection",
       AI_INCOMPLETE_REMEDIATION: "Incomplete remediation",
-      AI_NEW_SURFACE_CONTRIBUTOR: "New attack surface",
+      AI_NEW_SURFACE_CONTRIBUTOR: "Human flaw exposed by AI",
       AI_ROOT_NEW_COMPONENT: "New vulnerable component",
-      AI_CODE_FLAWED: "Flawed AI-written code",
+      AI_CODE_FLAWED: "Indirect AI contribution",
       AI_ROOT_CAUSE: "AI root cause",
     }[value] ?? value.replaceAll("_", " ").toLowerCase()
   );
